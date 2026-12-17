@@ -1,3 +1,5 @@
+@import url("https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Instrument+Serif&display=swap");
+
 :root {
   color-scheme: light;
   --canvas: #f4f5ef;
@@ -6,7 +8,7 @@
   --muted: #57665d;
   --line: #d8dfd6;
   --accent: #236a51;
-  font-family: "Inter", system-ui, sans-serif;
+  font-family: "Instrument Sans", system-ui, sans-serif;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -64,4 +66,103 @@ summary { color: var(--ink); font-size: 14px; font-weight: 650; line-height: 1.4
   .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .panel { padding: 15px 12px; }
   nav { gap: 14px; }
+}
+
+/* Warm paper and forest ink. Direction informed by Unslop by Damir Sokolovsky. */
+:root { --canvas: #f5f2ea; --paper: #fcfaf5; --line: #dedad0; --copper: #87532e; }
+.brand { color: #fff; text-decoration: none; }
+.brand-mark { width: 16px; height: 16px; }
+input { font: inherit; }
+button, input, select, .secondary-button { min-height: 44px; }
+.primary-button {
+  background: #235b46; color: #fff; padding-inline: 20px; font-weight: 600;
+}
+.primary-button:hover { background: #193f31; }
+.secondary-button {
+  display: inline-flex; align-items: center; border: 1px solid var(--line);
+  border-radius: 6px; padding: 8px 12px; font-size: 14px; text-decoration: none;
+}
+.edition {
+  display: flex; align-items: end; justify-content: space-between;
+  gap: 24px; padding: 16px 0 24px; border-bottom: 1px solid var(--line);
+}
+.edition h1 { font-size: clamp(48px, 7vw, 84px); margin: 0; }
+.edition-date { color: var(--copper); font-variant-numeric: tabular-nums; }
+.brief-controls { display: flex; align-items: end; gap: 12px; }
+.brief-controls input {
+  background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px;
+}
+.brief-status {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-height: 60px; padding: 8px 0;
+}
+.brief-status p { margin: 0; }
+.reading-grid {
+  display: grid; grid-template-columns: minmax(0, 1fr) 224px; gap: 48px;
+  max-width: 1144px; margin: 0 auto; align-items: start;
+}
+.reading-rail { grid-column: 2; grid-row: 1; position: sticky; top: 24px; border-left: 1px solid var(--line); padding-left: 20px; }
+.reading-rail nav { display: grid; gap: 0; }
+.reading-rail a { color: var(--muted); padding: 8px; border-left: 2px solid transparent; }
+.reading-rail a[aria-current] { color: var(--accent); border-color: var(--accent); }
+.watchlist-rail { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--line); }
+.watchlist-rail h2 { font-size: 14px; }
+.watchlist-rail a { display: block; padding: 4px 0; font-size: 13px; }
+#notion-edition { display: inline-block; margin-top: 8px; font-size: 14px; }
+#edition-body { grid-column: 1; grid-row: 1; min-width: 0; max-width: 72ch; }
+#edition-body p, #edition-body li { font-size: 16px; line-height: 1.65; overflow-wrap: anywhere; }
+#edition-body > p { margin: 8px 0; font-size: 14px; }
+.brief-section {
+  padding: 24px 0; border-bottom: 1px solid var(--line); scroll-margin-top: 24px;
+  animation: arrive 240ms ease-out both;
+}
+.brief-section:nth-of-type(2) { animation-delay: 35ms; }
+.brief-section h2 { font-family: "Instrument Serif", Georgia, serif; font-size: 40px; font-weight: 400; }
+.brief-section h3 { margin: 24px 0 8px; font-size: 21px; font-weight: 600; line-height: 1.35; }
+.brief-section ul { padding-left: 20px; }
+.brief-section li + li { margin-top: 8px; }
+.brief-section:first-of-type { border-top: 3px solid var(--accent); }
+.brief-empty { padding: 48px 0; max-width: 600px; }
+.mobile-jump { display: none; }
+@keyframes arrive { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.market-desk { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr); gap: 40px; align-items: start; }
+.market-desk h2 { font-weight: 600; margin: 0 0 12px; }
+.toolbar { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.filter-status { display: flex; align-items: center; justify-content: space-between; min-height: 48px; }
+#event-list { max-height: none; padding-right: 0; overflow: visible; }
+.timeline-date { margin: 12px 0 4px; color: var(--copper); font-size: 13px; font-variant-numeric: tabular-nums; }
+.event-row {
+  display: block; width: 100%; text-align: left; line-height: 1.45;
+  border: 0; border-top: 1px solid var(--line); border-left: 3px solid transparent;
+  border-radius: 0; padding: 12px 16px; background: transparent; overflow-wrap: anywhere;
+}
+.event-row[aria-pressed="true"] { background: var(--paper); border-left-color: var(--accent); }
+.event-row:hover { background: var(--paper); }
+.event-detail { position: sticky; top: 24px; padding: 16px 24px 24px; background: var(--paper); border-left: 3px solid var(--accent); }
+.event-detail h3 { font-family: "Instrument Serif", Georgia, serif; font-size: 32px; font-weight: 400; margin: 12px 0; }
+.event-detail .event-summary { font-size: 15px; white-space: pre-line; }
+.event-detail li + li { margin-top: 12px; }
+#back-to-events { display: none; }
+.market-context { margin-top: 28px; }
+.market-context > summary { min-height: 44px; padding: 12px 0; }
+.chart-grid.bottom { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 760px) {
+  .edition { flex-direction: column; align-items: stretch; }
+  .reading-grid { display: block; }
+  .reading-rail { position: static; padding: 0 0 16px; border: 0; }
+  .reading-rail nav, .watchlist-rail { display: none; }
+  .mobile-jump { display: grid; }
+  .toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .market-desk { display: block; }
+  .event-detail { display: none; }
+  .detail-open .event-detail {
+    display: block; position: fixed; inset: 0; z-index: 10; overflow: auto;
+    overscroll-behavior: contain; border: 0; padding: 24px;
+  }
+  body:has(.detail-open) { overflow: hidden; }
+  #back-to-events { display: block; margin-bottom: 24px; }
+  .event-detail h3 { font-size: 30px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .brief-section { animation: none; }
 }

@@ -46,6 +46,16 @@ services:
     environment:
       <<: *database
       SENTINEL_API_KEY: ${SENTINEL_API_KEY:?Set SENTINEL_API_KEY}
+      SENTINEL_DASHBOARD_DB: /var/lib/sentinel/dashboard.sqlite3
+      SENTINEL_PUBLISH_QUEUE: /run/sentinel-publishing/publish.sqlite3
+      NOTION_PARENT_PAGE_ID: ${NOTION_PARENT_PAGE_ID:-}
+      SENTINEL_BRIEF_MODEL: ${SENTINEL_BRIEF_MODEL:-}
+      SENTINEL_BRIEF_PROVIDER: ${SENTINEL_BRIEF_PROVIDER:-openai}
+      SENTINEL_OLLAMA_URL: ${SENTINEL_OLLAMA_URL:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    volumes:
+      - dashboard:/var/lib/sentinel
+      - publishing:/run/sentinel-publishing:ro
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -66,6 +76,10 @@ services:
       <<: *database
       NOTION_API_KEY: ${NOTION_API_KEY:-}
       NOTION_PARENT_PAGE_ID: ${NOTION_PARENT_PAGE_ID:-}
+      SENTINEL_BRIEF_MODEL: ${SENTINEL_BRIEF_MODEL:-}
+      SENTINEL_BRIEF_PROVIDER: ${SENTINEL_BRIEF_PROVIDER:-openai}
+      SENTINEL_OLLAMA_URL: ${SENTINEL_OLLAMA_URL:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -74,4 +88,5 @@ services:
 
 volumes:
   postgres:
+  dashboard:
   publishing:

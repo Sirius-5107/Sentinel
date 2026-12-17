@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import asyncio
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 import json
@@ -44,6 +45,15 @@ _TITLE_STOP_WORDS = frozenset(
 _EVENT_WINDOW = timedelta(hours=48)
 
 
+class EventAnalysis(BaseModel):
+    """Editorial interpretation stored only in the generated daily brief."""
+
+    market_relevance: str | None = Field(max_length=500)
+    affected_companies: list[str] = Field(max_length=8)
+    uncertainty: str | None = Field(max_length=350)
+    outlier_reason: str | None = Field(max_length=350)
+
+
 class MarketEventCandidate(BaseModel):
     """Application-layer candidate schema for LLM-generated event synthesis."""
 
@@ -59,6 +69,7 @@ class MarketEventCandidate(BaseModel):
     importance_confidence: ConfidenceScore
     occurred_at: datetime
     source_article_ids: list[uuid.UUID] = Field(min_length=1)
+    analysis: EventAnalysis | None = None
 
     @field_validator("occurred_at")
     @classmethod
@@ -83,6 +94,7 @@ class SynthesisedMarketEvent:
 
     market_event: MarketEvent
     source_article_ids: tuple[uuid.UUID, ...]
+    analysis: EventAnalysis | None = None
 
 
 class EventSynthesiser:
@@ -92,6 +104,7 @@ class EventSynthesiser:
         """Create a synthesiser with an optional LLM provider boundary."""
         self.provider = provider
         self._provenance: dict[uuid.UUID, tuple[uuid.UUID, ...]] = {}
+        self.analysis: dict[uuid.UUID, EventAnalysis] = {}
 
     @property
     def provenance(self) -> dict[uuid.UUID, tuple[uuid.UUID, ...]]:
@@ -104,19 +117,53 @@ class EventSynthesiser:
         *,
         provider: LLMProviderProtocol | None = None,
         require_provider_output: bool = False,
+        evidence_levels: Mapping[uuid.UUID, str] | None = None,
+        model_group_limit: int = 24,
     ) -> list[MarketEvent]:
         """Create a validated MarketEvent for each deterministic evidence group."""
         self._provenance.clear()
+        self.analysis.clear()
         if not articles:
             return []
         grouped = self._group_articles(articles)
-        events: list[MarketEvent] = []
-        for group in grouped:
-            synthesised = await self._synthesise_group(
-                group, provider=provider, require_provider_output=require_provider_output
+        model_groups: set[uuid.UUID] = set()
+        if evidence_levels is not None and (provider or self.provider) is not None:
+            grouped.sort(
+                key=lambda group: (
+                    -max(article.importance_score or 0 for article in group),
+                    group[0].published_at or group[0].fetched_at,
+                    group[0].title,
+                )
             )
-            events.append(synthesised.market_event)
-            self._provenance[synthesised.market_event.id] = synthesised.source_article_ids
+            substantive_groups = [
+                group
+                for group in grouped
+                if any(evidence_levels[article.id] != "headline" for article in group)
+            ]
+            model_groups = {group[0].id for group in substantive_groups[:model_group_limit]}
+        events: list[MarketEvent] = []
+        use_editorial_model = (
+            evidence_levels is not None and (provider or self.provider) is not None
+        )
+        batch_size = 4 if use_editorial_model else 1
+        for start in range(0, len(grouped), batch_size):
+            jobs = [
+                self._synthesise_group(
+                    group,
+                    provider=provider,
+                    require_provider_output=require_provider_output,
+                    evidence_levels=evidence_levels,
+                    skip_model=use_editorial_model and group[0].id not in model_groups,
+                )
+                for group in grouped[start : start + batch_size]
+            ]
+            for result in await asyncio.gather(*jobs, return_exceptions=True):
+                if isinstance(result, BaseException):
+                    raise result
+                events.append(result.market_event)
+                self._provenance[result.market_event.id] = result.source_article_ids
+                if result.analysis is not None:
+                    self.analysis[result.market_event.id] = result.analysis
         return events
 
     def _group_articles(self, articles: Sequence[Article]) -> list[list[Article]]:
@@ -160,6 +207,8 @@ class EventSynthesiser:
         *,
         provider: LLMProviderProtocol | None = None,
         require_provider_output: bool = False,
+        evidence_levels: Mapping[uuid.UUID, str] | None = None,
+        skip_model: bool = False,
     ) -> SynthesisedMarketEvent:
         """Validate one group into a single MarketEvent."""
         source_ids = tuple(article.id for article in group)
@@ -169,15 +218,19 @@ class EventSynthesiser:
             )
 
         effective_provider = provider or self.provider
-        prompt = event_synthesis_prompt(group)
+        headline_only = evidence_levels is not None and all(
+            evidence_levels[article.id] == "headline" for article in group
+        )
         candidate = None
-        if effective_provider is not None:
+        if effective_provider is not None and not headline_only and not skip_model:
             try:
                 raw = await effective_provider.complete(
-                    prompt,
-                    max_tokens=400,
+                    event_synthesis_prompt(group, evidence_levels=evidence_levels),
+                    max_tokens=900 if evidence_levels is not None else 400,
                     temperature=0.0,
                 )
+            except IntelligenceError:
+                raise
             except Exception as exc:  # pragma: no cover - provider failures are surfaced by tests
                 raise IntelligenceError(
                     "LLM event synthesis failed for the supplied articles."
@@ -185,11 +238,23 @@ class EventSynthesiser:
             candidate = self._parse_candidate(raw)
 
         if candidate is None:
-            if require_provider_output:
+            if require_provider_output and not headline_only and not skip_model:
                 raise IntelligenceError("Model output did not match the event schema.")
             valid = self._fallback_candidate(group)
         else:
             valid = self._validate_candidate(candidate, group)
+            if evidence_levels is not None and valid.analysis is None:
+                raise IntelligenceError("Model output omitted the daily brief analysis.")
+            if evidence_levels is not None and all(
+                evidence_levels[item] == "headline" for item in valid.source_article_ids
+            ):
+                raise IntelligenceError("Model analysis cited only headlines.")
+            if evidence_levels is not None and valid.occurred_at.date() not in {
+                (article.published_at or article.fetched_at).date()
+                for article in group
+                if article.id in valid.source_article_ids
+            }:
+                raise IntelligenceError("Model event date is outside its cited coverage.")
         event = MarketEvent(
             title=valid.title,
             summary=valid.summary,
@@ -204,7 +269,9 @@ class EventSynthesiser:
             occurred_at=valid.occurred_at,
         )
         return SynthesisedMarketEvent(
-            market_event=event, source_article_ids=tuple(valid.source_article_ids)
+            market_event=event,
+            source_article_ids=tuple(dict.fromkeys(valid.source_article_ids)),
+            analysis=valid.analysis,
         )
 
     @staticmethod

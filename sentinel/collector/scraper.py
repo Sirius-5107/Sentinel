@@ -179,7 +179,12 @@ class StaticHTMLCollector:
                 return summary
         return None
 
-    def _extract_content(self, document: HTMLParser) -> str | None:
+    def extract_article_text(self, html: str) -> str | None:
+        """Read an explicitly marked article body for evidence enrichment."""
+        document = HTMLParser(html)
+        return self._extract_content(document, article_only=True)
+
+    def _extract_content(self, document: HTMLParser, *, article_only: bool = False) -> str | None:
         # Candidate containers in order of preference
         selectors = (
             "article",
@@ -189,8 +194,10 @@ class StaticHTMLCollector:
             "div.post-content",
             "div.story-content",
             ".article-content",
-            ".content",
+            "#article",
         )
+        if not article_only:
+            selectors += (".content",)
         for sel in selectors:
             node = document.css_first(sel)
             if node is None:
@@ -198,6 +205,8 @@ class StaticHTMLCollector:
             text = self._candidate_text(node)
             if text and len(text) >= 10:
                 return text
+        if article_only:
+            return None
         # Try to find longest paragraph cluster
         paras = [self._clean_text(n.text()) for n in document.css("p") if n and n.text()]
         paras = [p for p in paras if len(p) >= 20]

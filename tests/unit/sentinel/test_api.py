@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 from tests.unit.sentinel.test_knowledge_ingestion import _persisted_event
 
+from sentinel.api import dashboard_jobs
 from sentinel.api.app import create_app
 from sentinel.db.models import Base
 from sentinel.db.repository import (
@@ -26,6 +27,11 @@ from sentinel_core.models import Company, Organization, Person, Theme
 _KEY = "api-integration-fixture-key"
 _HEADERS = {"X-API-Key": _KEY}
 _PREFIX = "/api/v1"
+
+
+@pytest.fixture(autouse=True)
+def dashboard_storage(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("SENTINEL_DASHBOARD_DB", str(tmp_path / "briefs.sqlite3"))
 
 
 @pytest.fixture
@@ -68,13 +74,13 @@ def test_api_credentials_and_schema(sessions: sessionmaker[Session], monkeypatch
 def test_dashboard_authenticates_and_serves_source_links(sessions: sessionmaker[Session]) -> None:
     event, article = _persisted_event(sessions)
     with TestClient(create_app(api_key=_KEY, session_factory=sessions)) as client:
-        for route in ("/dashboard", "/dashboard/events"):
+        for route in ("/dashboard", "/dashboard/markets", "/dashboard/events", "/dashboard/briefs"):
             assert client.get(route).status_code == 401
             assert client.get(route, auth=("sentinel", "wrong")).status_code == 401
         auth = ("sentinel", _KEY)
         page = client.get("/dashboard", auth=auth)
         assert page.status_code == 200
-        assert "Market intelligence" in page.text
+        assert "Daily Brief" in page.text
         for asset in ("dashboard.css", "dashboard.js", "plotly.js"):
             assert client.get(f"/dashboard/{asset}").status_code == 200
         data = client.get("/dashboard/events", auth=auth)
@@ -83,6 +89,42 @@ def test_dashboard_authenticates_and_serves_source_links(sessions: sessionmaker[
         assert data.json()[0]["articles"] == [
             {"id": str(article.id), "title": article.title, "url": str(article.url)}
         ]
+
+
+def test_dashboard_generates_drafts_and_keeps_last_success(sessions, monkeypatch) -> None:
+    async def generate(day, *, progress, **_):
+        progress("collecting")
+        if day.day == 10:
+            raise ValueError("Fixture feeds unavailable.")
+        return "# Brief\n\n## Macro\n\n[Source](https://example.com/news)"
+
+    monkeypatch.setattr(dashboard_jobs, "build_configured_brief", generate)
+    headers = _HEADERS | {"X-Sentinel-Action": "generate"}
+    with TestClient(create_app(api_key=_KEY, session_factory=sessions)) as client:
+        assert (
+            client.post(
+                "/dashboard/briefs", json={"day": "2026-11-09"}, headers=_HEADERS
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                "/dashboard/briefs", json={"day": "2999-01-01"}, headers=headers
+            ).status_code
+            == 422
+        )
+        first = client.post("/dashboard/briefs", json={"day": "2026-11-09"}, headers=headers)
+        assert first.status_code == 202
+        assert (
+            client.get(f"/dashboard/briefs/{first.json()['id']}", headers=_HEADERS).json()["status"]
+            == "ready"
+        )
+        second = client.post("/dashboard/briefs", json={"day": "2026-11-10"}, headers=headers)
+        assert second.status_code == 202
+    with TestClient(create_app(api_key=_KEY, session_factory=sessions)) as client:
+        state = client.get("/dashboard/briefs", headers=_HEADERS).json()
+        assert state["draft"]["id"] == first.json()["id"]
+        assert state["active"]["status"] == "failed"
 
 
 def test_health_probes_distinguish_liveness_from_missing_schema() -> None:

@@ -47,6 +47,7 @@ pyrightconfig.json.bak
 
 # ── Environment & secrets ─────────────────────────────────────
 .env
+.sentinel/
 .env.*
 !.env.example
 *.pem

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
+from datetime import UTC, date, datetime
 import hmac
 import os
 from pathlib import Path
@@ -12,7 +13,16 @@ from typing import Annotated, cast
 from uuid import UUID
 
 from dotenv import load_dotenv
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    FastAPI,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+)
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.security import APIKeyHeader, HTTPBasic, HTTPBasicCredentials
@@ -24,6 +34,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from starlette.middleware.base import RequestResponseEndpoint
 
 from sentinel.api import reads
+from sentinel.api.dashboard_jobs import BriefJob, BriefJobs, with_publication
 from sentinel.knowledge.search import KnowledgeSearch
 from sentinel.operations import record
 
@@ -47,6 +58,20 @@ class Page[T](BaseModel):
     items: list[T]
     limit: int
     offset: int
+
+
+class BriefRequest(BaseModel):
+    """Coverage window chosen in the dashboard."""
+
+    day: date
+
+
+class DashboardBriefState(BaseModel):
+    """Initial dashboard state for a fresh or returning reader."""
+
+    today: date
+    draft: BriefJob | None
+    active: BriefJob | None
 
 
 def _authorize(request: Request, key: str | None, *, challenge: str = "APIKey") -> None:
@@ -179,6 +204,9 @@ def create_app(
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         load_dotenv()
+        application.state.brief_jobs = BriefJobs(
+            Path(os.getenv("SENTINEL_DASHBOARD_DB") or ".sentinel/dashboard.sqlite3")
+        )
         application.state.api_key = (
             api_key if api_key is not None else os.getenv("SENTINEL_API_KEY", "").strip()
         )
@@ -257,7 +285,56 @@ def create_app(
 
     @application.get("/dashboard", include_in_schema=False, dependencies=[Depends(_browser_key)])
     def dashboard() -> FileResponse:
+        return FileResponse(_DASHBOARD / "brief.html", headers={"Cache-Control": "no-store"})
+
+    @application.get(
+        "/dashboard/markets", include_in_schema=False, dependencies=[Depends(_browser_key)]
+    )
+    def dashboard_markets() -> FileResponse:
         return FileResponse(_DASHBOARD / "index.html", headers={"Cache-Control": "no-store"})
+
+    @application.get("/dashboard/brief.js", include_in_schema=False)
+    def dashboard_brief_script() -> FileResponse:
+        return FileResponse(_DASHBOARD / "brief.js")
+
+    @application.get(
+        "/dashboard/briefs", include_in_schema=False, dependencies=[Depends(_browser_key)]
+    )
+    def dashboard_briefs(request: Request, response: Response) -> DashboardBriefState:
+        jobs = cast("BriefJobs", request.app.state.brief_jobs)
+        draft, active = jobs.latest()
+        response.headers["Cache-Control"] = "no-store"
+        return DashboardBriefState(
+            today=datetime.now(UTC).date(), draft=with_publication(draft), active=active
+        )
+
+    @application.get(
+        "/dashboard/briefs/{job_id}", include_in_schema=False, dependencies=[Depends(_browser_key)]
+    )
+    def dashboard_brief_job(job_id: UUID, request: Request, response: Response) -> BriefJob:
+        jobs = cast("BriefJobs", request.app.state.brief_jobs)
+        response.headers["Cache-Control"] = "no-store"
+        return _found(with_publication(jobs.read(job_id.hex)), "Brief job")
+
+    @application.post(
+        "/dashboard/briefs",
+        status_code=202,
+        include_in_schema=False,
+        dependencies=[Depends(_browser_key)],
+    )
+    async def dashboard_generate(
+        body: BriefRequest, request: Request, tasks: BackgroundTasks, response: Response
+    ) -> BriefJob:
+        if request.headers.get("X-Sentinel-Action") != "generate":
+            raise HTTPException(403, "Open the dashboard to generate a brief.")
+        if body.day > datetime.now(UTC).date():
+            raise HTTPException(422, "Choose a coverage date on or before today in UTC.")
+        jobs = cast("BriefJobs", request.app.state.brief_jobs)
+        job, created = jobs.request(body.day)
+        if created:
+            tasks.add_task(jobs.run, job)
+        response.headers["Cache-Control"] = "no-store"
+        return job
 
     @application.get(
         "/dashboard/events", include_in_schema=False, dependencies=[Depends(_browser_key)]

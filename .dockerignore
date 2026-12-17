@@ -9,6 +9,7 @@
 **/*.p12
 secrets
 .venv
+.sentinel
 **/__pycache__
 *.db*
 *.sqlite3*

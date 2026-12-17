@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Daily Brief | Sentinel</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./dashboard/dashboard.css">
+  <script defer src="./dashboard/brief.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="shell masthead-inner">
+      <a class="brand" href="./dashboard"><span class="brand-mark" aria-hidden="true"></span> Sentinel</a>
+      <nav aria-label="Primary">
+        <a href="./dashboard" aria-current="page">Daily Brief</a>
+        <a href="./dashboard/markets">Markets</a>
+      </nav>
+    </div>
+  </header>
+  <main class="shell brief-desk">
+    <header class="edition">
+      <div>
+        <p class="edition-date" id="edition-date">Coverage in UTC</p>
+        <h1>Daily Brief</h1>
+        <p id="edition-meta">Market developments and their sources</p>
+        <a id="notion-edition" hidden>Published edition in Notion</a>
+      </div>
+      <form id="brief-form" class="brief-controls">
+        <label for="brief-day">Coverage date (UTC)<input id="brief-day" type="date" required></label>
+        <button class="primary-button" id="generate" type="submit" disabled>Generate brief</button>
+      </form>
+    </header>
+    <div class="brief-status">
+      <p id="job-status" role="status">Loading the latest brief…</p>
+      <a id="download" class="secondary-button" hidden>Download Markdown</a>
+    </div>
+    <p id="job-error" class="error" role="alert" hidden></p>
+    <noscript><p class="error">Enable JavaScript to generate and read briefs.</p></noscript>
+    <section class="brief-empty" id="brief-empty" hidden>
+      <h2>Your first edition</h2>
+      <p>Choose a date and generate a brief from the available reporting.</p>
+    </section>
+    <div class="reading-grid" id="reading-grid" hidden>
+      <aside class="reading-rail">
+        <label class="mobile-jump" for="jump">Jump to section<select id="jump"></select></label>
+        <nav aria-label="Brief sections" id="section-links"></nav>
+        <div class="watchlist-rail" id="watchlist-rail" hidden></div>
+      </aside>
+      <article id="edition-body" aria-label="Brief contents"></article>
+    </div>
+  </main>
+</body>
+</html>

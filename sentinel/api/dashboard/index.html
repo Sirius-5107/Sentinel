@@ -5,27 +5,27 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Market Intelligence | Sentinel</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="./dashboard/dashboard.css">
-  <script defer src="./dashboard/plotly.js"></script>
-  <script defer src="./dashboard/dashboard.js"></script>
+  <link rel="stylesheet" href="./dashboard.css">
+  <script defer src="./plotly.js"></script>
+  <script defer src="./dashboard.js"></script>
 </head>
 <body>
   <header class="masthead">
     <div class="shell masthead-inner">
-      <div class="brand"><span class="brand-mark" aria-hidden="true"></span> Sentinel</div>
+      <a class="brand" href="../dashboard"><span class="brand-mark" aria-hidden="true"></span> Sentinel</a>
       <nav aria-label="Primary">
-        <a href="./dashboard" aria-current="page">Overview</a>
-        <a href="./docs">API docs <span aria-hidden="true">↗</span></a>
+        <a href="../dashboard">Daily Brief</a>
+        <a href="./markets" aria-current="page">Markets</a>
       </nav>
     </div>
   </header>
   <main class="shell">
     <div class="page-header">
       <div>
-        <h1>Market intelligence</h1>
-        <p id="coverage" role="status">Loading market events…</p>
+        <h1>Markets</h1>
+        <p id="coverage" role="status">Loading stored events…</p>
       </div>
-      <button id="refresh" type="button">Refresh</button>
+      <button id="refresh" type="button">Refresh events</button>
     </div>
     <p id="error" class="error" role="alert" hidden></p>
     <noscript><p class="error">Enable JavaScript to view the market dashboard.</p></noscript>
@@ -34,7 +34,27 @@
       <div class="toolbar" aria-label="Market overview filters">
         <label>Region <select id="region"><option value="">All regions</option></select></label>
         <label>Sector <select id="sector"><option value="">All sectors</option></select></label>
+        <label>UTC date <select id="market-day"><option value="">All dates</option></select></label>
+        <label>Severity <select id="market-severity"><option value="">All levels</option></select></label>
+        <label>Sentiment <select id="market-sentiment"><option value="">All sentiments</option></select></label>
       </div>
+      <div class="filter-status">
+        <p id="evidence-count" role="status"></p>
+        <button id="clear-selection" type="button" hidden>Clear filters</button>
+      </div>
+      <div class="market-desk">
+        <section class="event-stream" aria-labelledby="events-title">
+          <h2 id="events-title">Event timeline</h2>
+          <div id="event-list"></div>
+        </section>
+        <section id="evidence" class="event-detail" aria-labelledby="evidence-title">
+          <button id="back-to-events" type="button">Back to timeline</button>
+          <h2 id="evidence-title" tabindex="-1">Sources &amp; evidence</h2>
+          <div id="selected-evidence"></div>
+        </section>
+      </div>
+      <details class="market-context">
+        <summary>Market context</summary>
       <dl class="metrics">
         <div><dt>Market events</dt><dd id="event-count">0</dd></div>
         <div><dt>High and critical severity</dt><dd id="severity-count">0</dd></div>
@@ -60,17 +80,8 @@
           <p>Events per UTC date, colored by severity</p>
           <div id="timeline-chart" class="chart" aria-label="Signal timeline chart"></div>
         </section>
-        <section id="evidence" class="panel" aria-labelledby="evidence-title">
-          <div class="panel-heading">
-            <div>
-              <h2 id="evidence-title">Event evidence</h2>
-              <p id="evidence-count" role="status"></p>
-            </div>
-            <button id="clear-selection" type="button" hidden>Clear selection</button>
-          </div>
-          <div id="event-list"></div>
-        </section>
       </div>
+      </details>
     </div>
   </main>
 </body>

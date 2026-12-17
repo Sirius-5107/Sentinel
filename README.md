@@ -143,8 +143,24 @@ their retained entries, so an older date may produce an empty brief.
 
 The command requires no database. To enable model synthesis, set
 `OPENAI_API_KEY` in the environment or `.env` and add `--model gpt-4o`.
-Without a model, the brief links the source coverage and leaves market
-implications unassessed.
+Omit `--sources` to use the broader daily feed list. The brief includes an
+executive summary, seven coverage areas, outliers, and a watchlist for US
+rates, India equities, AI infrastructure, and private-credit stress. Each
+story links to its supporting articles and identifies the evidence available
+to Sentinel. Evidence-only briefs leave market implications unassessed.
+
+For local generation, start Ollama and use an installed model. No API key is
+needed for an Ollama model running on your computer.
+
+```bash
+ollama pull qwen3:4b
+uv run sentinel brief --provider ollama --model qwen3:4b --date 2026-12-09 --output brief.md
+```
+
+Sentinel connects to `http://127.0.0.1:11434` by default. Set
+`SENTINEL_OLLAMA_URL` when the Ollama server is at a different address.
+Ollama analyzes up to six ranked story groups per brief. Other selected stories
+retain their evidence and citations.
 
 ### Build and search the knowledge base
 
@@ -217,6 +233,15 @@ outlook Monday at 07:00 UTC and starts the daily brief at 07:25 UTC with a
 outlook uses the existing knowledge database, which needs regular ingestion.
 After downtime the worker catches up the latest slot of each type.
 
+Set `SENTINEL_BRIEF_MODEL` or pass `--model` with `--scheduled` to enable
+model analysis in the daily brief. If the model is unavailable or fails
+validation, the worker queues a labeled evidence-only brief. If every feed
+fails, generation fails and the worker retries on a later cycle.
+For a worker running on the Ollama host, set `SENTINEL_BRIEF_PROVIDER=ollama`
+and `SENTINEL_BRIEF_MODEL=qwen3:4b` in `.env`. Both the local brief command
+and scheduled worker use these defaults. A worker running in a container
+needs an Ollama endpoint reachable from that container.
+
 Keep the same SQLite queue on a persistent disk. The worker keeps the first
 queued version of each report key and checks the configured Notion parent
 for that key's page title before creating a page. Avoid renaming pages with
@@ -262,10 +287,14 @@ your Sentinel API key as the Basic Auth password. In Swagger, use
 ### View the market dashboard
 
 With the API running, open [Sentinel Dashboard](http://127.0.0.1:8000/dashboard)
-and enter any username with your Sentinel API key as the password. The
-dashboard uses the latest 100 stored market events, with dates in UTC.
-Filter by region or sector. Select a regional bar, heatmap cell, or timeline
-bar to see the contributing events and open their source articles.
+and enter any username with your Sentinel API key as the password. Choose a
+UTC date and generate a daily brief using the configured model. You can keep
+reading the previous edition while a draft runs and download the finished
+Markdown. Drafts are stored in `.sentinel/dashboard.sqlite3` by default.
+
+Open **Markets** to explore up to 100 stored market events, filter the timeline,
+and open the supporting articles for a selected event. Market context charts
+describe the events in this view.
 
 ### Local PostgreSQL development database
 

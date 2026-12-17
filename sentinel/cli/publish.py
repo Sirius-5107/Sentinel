@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 import sqlite3
 import time
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from dotenv import load_dotenv
@@ -18,15 +18,13 @@ import httpx
 import typer
 
 from sentinel.cli.knowledge import _database
-from sentinel.config.loaders import load_sources
 from sentinel.knowledge.search import KnowledgeSearch
 from sentinel.operations import record
 from sentinel.publish.notion import NotionPublisher
 from sentinel.publish.queue import PublishQueue
 from sentinel.publish.schedule import ReportSlot, due_reports
 from sentinel.research.reports import ResearchKind, build_report
-from sentinel.services.brief import build_brief
-from sentinel_core.enums import SourceType
+from sentinel.services.brief import build_configured_brief
 from sentinel_core.exceptions.base import SentinelError
 
 app = typer.Typer(help="Queue reports and deliver them to Notion.")
@@ -105,17 +103,21 @@ def retry(key: str, queue: QueuePath = _DEFAULT_QUEUE) -> None:
         raise typer.Exit(1)
 
 
-def _generate(slot: ReportSlot, sources: Path) -> str:
+def _generate(
+    slot: ReportSlot,
+    sources: Path,
+    model: str | None = None,
+    provider: Literal["openai", "ollama"] = "openai",
+) -> str:
     if slot.weekly:
         with _database(command="Weekly outlook", require_postgres=False) as sessions:
             return build_report(KnowledgeSearch(sessions), ResearchKind.WEEKLY, as_of=slot.day)
 
-    async def daily() -> str:
-        feeds = [source for source in load_sources(sources) if source.source_type == SourceType.RSS]
-        async with httpx.AsyncClient(timeout=20, follow_redirects=True) as client:
-            return await build_brief(feeds, slot.day, client)
-
-    return asyncio.run(daily())
+    return asyncio.run(
+        build_configured_brief(
+            slot.day, sources=sources, provider=provider, model=model, allow_model_fallback=True
+        )
+    )
 
 
 @app.command()
@@ -126,6 +128,13 @@ def run(
         bool, typer.Option(help="Also generate the latest scheduled reports.")
     ] = False,
     sources: Annotated[Path, typer.Option(dir_okay=False)] = Path("configs/sources.yaml"),
+    model: Annotated[
+        str | None,
+        typer.Option(envvar="SENTINEL_BRIEF_MODEL", help="Model for scheduled daily briefs."),
+    ] = None,
+    provider: Annotated[
+        Literal["openai", "ollama"], typer.Option(envvar="SENTINEL_BRIEF_PROVIDER")
+    ] = "openai",
 ) -> None:
     """Deliver reports and, when enabled, generate due scheduled publications."""
     parent, deliveries = _destination(queue)
@@ -138,11 +147,13 @@ def run(
         while True:
             failed = False
             if scheduled:
-                for slot in reversed(due_reports(datetime.now(UTC))):
+                for slot in due_reports(datetime.now(UTC)):
                     if not deliveries.contains(parent, slot.key):
                         started = time.perf_counter()
                         try:
-                            deliveries.enqueue(parent, slot.key, _generate(slot, sources))
+                            deliveries.enqueue(
+                                parent, slot.key, _generate(slot, sources, model, provider)
+                            )
                         except (OSError, ValueError, SentinelError, typer.Exit) as exc:
                             failed = True
                             typer.echo(f"Could not generate {slot.key}: {exc}", err=True)

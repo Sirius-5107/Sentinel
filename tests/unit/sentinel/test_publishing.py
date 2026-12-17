@@ -155,7 +155,13 @@ def test_scheduled_cli_prioritizes_both_due_reports_and_replays_safely(
         lambda **_: create_client(transport=httpx.MockTransport(notion)),
     )
     monkeypatch.setattr(publish_cli, "due_reports", lambda _: slots)
-    monkeypatch.setattr(publish_cli, "_generate", lambda slot, _: f"# {slot.key}")
+    calls = []
+
+    def generate(slot, _, model, provider):
+        calls.append((slot.key, model, provider))
+        return f"# {slot.key}"
+
+    monkeypatch.setattr(publish_cli, "_generate", generate)
     monkeypatch.setenv("NOTION_PARENT_PAGE_ID", parent)
     monkeypatch.setenv("NOTION_API_KEY", "fixture-token")
 
@@ -170,13 +176,26 @@ def test_scheduled_cli_prioritizes_both_due_reports_and_replays_safely(
     assert runner.invoke(app, check).exit_code == 1
     for _ in range(2):
         result = runner.invoke(
-            app, ["publish", "run", "--once", "--scheduled", "--queue", str(path)]
+            app,
+            [
+                "publish",
+                "run",
+                "--once",
+                "--scheduled",
+                "--queue",
+                str(path),
+                "--model",
+                "fixture",
+                "--provider",
+                "ollama",
+            ],
         )
         assert result.exit_code == 0, result.output
     assert posts == [
-        f"Sentinel · {slots[1].key}",
         f"Sentinel · {slots[0].key}",
+        f"Sentinel · {slots[1].key}",
         "Sentinel · Backlog report",
     ]
     assert all(row["state"] == "published" for row in queue.status(parent))
     assert runner.invoke(app, check).exit_code == 0
+    assert calls == [(slot.key, "fixture", "ollama") for slot in slots]

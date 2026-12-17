@@ -3,21 +3,28 @@
 from datetime import date
 import json
 import re
+from uuid import uuid4
 
 import httpx
+from pydantic import HttpUrl
 import pytest
 
 from sentinel.config.loaders import load_sources
+from sentinel.intelligence.ollama_provider import OllamaProvider
 from sentinel.intelligence.openai_provider import OpenAIProvider
 from sentinel.services.brief import build_brief
 from sentinel_core.exceptions.base import IntelligenceError
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("valid_output", [True, False])
-async def test_brief_filters_utc_date_and_preserves_provider_evidence(valid_output: bool) -> None:
-    source = load_sources("configs/brief-demo.yaml")[0]
-    broken = source.model_copy(update={"name": "Broken feed", "url": "https://example.org/rss"})
+@pytest.mark.parametrize("output", ["valid", "bad_schema", "unknown_citation", "fallback"])
+async def test_brief_filters_utc_date_and_preserves_provider_evidence(output: str) -> None:
+    source = load_sources("configs/brief-demo.yaml")[0].model_copy(
+        update={"url": HttpUrl("https://example.com/rss")}
+    )
+    broken = source.model_copy(
+        update={"id": uuid4(), "name": "Broken feed", "url": HttpUrl("https://example.org/rss")}
+    )
 
     def respond(request: httpx.Request) -> httpx.Response:
         if request.url.host == "example.org":
@@ -27,6 +34,7 @@ async def test_brief_filters_utc_date_and_preserves_provider_evidence(valid_outp
             prompt = json.loads(request.content)["messages"][0]["content"]
             assert "A late release" not in prompt
             assert "2026-11-18T23:55:00+00:00" in prompt
+            assert "Evidence level: article text" in prompt
             article_id = re.findall(r"^ID: (.+)$", prompt, re.MULTILINE)[0]
             event = {
                 "title": "Provider synthesis",
@@ -41,9 +49,17 @@ async def test_brief_filters_utc_date_and_preserves_provider_evidence(valid_outp
                 "importance_confidence": 0.5,
                 "occurred_at": "2026-11-18T23:55:00Z",
                 "source_article_ids": [article_id],
+                "analysis": {
+                    "market_relevance": "The minutes add detail to the committee's policy debate.",
+                    "affected_companies": ["Fictitious Company"],
+                    "uncertainty": "The minutes record views from a prior meeting.",
+                    "outlier_reason": None,
+                },
             }
-            if not valid_output:
+            if output in ("bad_schema", "fallback"):
                 event["asset_class"] = "unknown_class"
+            if output == "unknown_citation":
+                event["source_article_ids"] = [str(uuid4())]
             return httpx.Response(
                 200,
                 json={
@@ -53,6 +69,14 @@ async def test_brief_filters_utc_date_and_preserves_provider_evidence(valid_outp
                 },
             )
         assert "Authorization" not in request.headers
+        if request.url.path == "/minutes":
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "text/html"},
+                text="<article><p>"
+                + ("The Federal Reserve discussed monetary policy and published its minutes. " * 6)
+                + "</p></article>",
+            )
         return httpx.Response(
             200,
             text="""<rss version="2.0"><channel><title>Fixture</title>
@@ -67,12 +91,98 @@ async def test_brief_filters_utc_date_and_preserves_provider_evidence(valid_outp
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
         provider = OpenAIProvider(client, api_key="test-key", model="test-model")
-        if not valid_output:
-            with pytest.raises(IntelligenceError, match="did not match the event schema"):
+        if output in ("bad_schema", "unknown_citation"):
+            with pytest.raises(IntelligenceError, match=r"event schema|not present"):
                 await build_brief([source], date(2026, 11, 18), client, provider=provider)
             return
-        brief = await build_brief([source, broken], date(2026, 11, 18), client, provider=provider)
-    assert "### Provider synthesis" in brief
+        brief = await build_brief(
+            [source, broken],
+            date(2026, 11, 18),
+            client,
+            provider=provider,
+            allow_model_fallback=output == "fallback",
+        )
+    if output == "valid":
+        assert "### Provider synthesis" in brief
+        assert "Why it matters (interpretation)" in brief
+        assert "Fictitious Company" not in brief
+    else:
+        assert "Evidence-only brief" in brief
+        assert "Model analysis was unavailable or failed validation." in brief
+        assert "Provider synthesis" not in brief
     assert "[Federal Reserve publishes minutes](https://example.com/minutes)" in brief
     assert "Coverage incomplete. Feed errors: Broken feed." in brief
     assert "https://example.com/late" not in brief
+
+
+@pytest.mark.asyncio
+async def test_evidence_only_brief_renders_sections_once_and_marks_sparse_dates() -> None:
+    source = load_sources("configs/brief-demo.yaml")[0].model_copy(
+        update={"url": HttpUrl("https://example.com/rss")}
+    )
+    headlines = [
+        "Federal Reserve announces policy rate decision",
+        "NASDAQ equity earnings rise at Example Company",
+        "India Nifty equities close higher",
+        "Anthropic orders Nvidia chips",
+        "Private credit lender reports loan defaults",
+        "Private equity group raises a new fund",
+        "Two banks confirm a merger",
+    ]
+    items = "".join(
+        f"<item><title>{title}</title><link>https://example.com/story/{index}</link>"
+        "<pubDate>Wed, 18 Nov 2026 23:55:00 GMT</pubDate></item>"
+        for index, title in enumerate(headlines)
+    )
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "example.com", "Article redirects must stay unfollowed"
+        if request.url.path != "/rss":
+            return httpx.Response(302, headers={"Location": "https://elsewhere.example/story"})
+        return httpx.Response(200, text=f'<rss version="2.0"><channel>{items}</channel></rss>')
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(respond), follow_redirects=True
+    ) as client:
+        provider = OpenAIProvider(client, api_key="unused-fixture", model="fixture")
+        brief = await build_brief([source], date(2026, 11, 18), client, provider=provider)
+        sparse = await build_brief([source], date(2026, 11, 1), client)
+
+    assert re.findall(r"^## (.*)$", brief, re.MULTILINE) == [
+        "Executive Summary",
+        "Macro",
+        "US Equities",
+        "India",
+        "AI",
+        "Private Credit",
+        "Private Equity",
+        "M&A",
+        "Outlier Events",
+        "Watchlist",
+    ]
+    assert len(re.findall(r"^### ", brief, re.MULTILINE)) == len(headlines)
+    for headline in headlines:
+        assert brief.count(f"### {headline}\n") == 1
+    assert "Private-credit stress.** Private credit lender reports loan defaults" in brief
+    assert "No outliers could be established" in brief
+    assert brief.count(" · headline") == len(headlines)
+    assert "Requested date precedes the dated entries" in sparse
+    assert "No eligible stories" in sparse
+
+
+@pytest.mark.asyncio
+async def test_ollama_requests_local_structured_output(monkeypatch) -> None:
+    monkeypatch.delenv("SENTINEL_OLLAMA_URL", raising=False)
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "http://127.0.0.1:11434/api/chat"
+        assert "Authorization" not in request.headers
+        payload = json.loads(request.content)
+        assert payload["model"] == "qwen3:4b"
+        assert "source_article_ids" in payload["format"]["required"]
+        assert payload["think"] is False
+        return httpx.Response(200, json={"done": True, "message": {"content": "{}"}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        provider = OllamaProvider(client, model="qwen3:4b")
+        assert await provider.complete("fixture") == "{}"
