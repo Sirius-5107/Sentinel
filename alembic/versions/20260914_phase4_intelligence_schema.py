@@ -19,6 +19,9 @@ depends_on = None
 
 def upgrade() -> None:
     """Create Phase 4 event, report, and provenance tables."""
+    if op.get_bind().dialect.name == "postgresql":
+        # This and later published revision IDs exceed the default version column width.
+        op.execute("ALTER TABLE alembic_version ALTER COLUMN version_num TYPE VARCHAR(64)")
     op.create_table(
         "market_events",
         sa.Column("id", sa.String(length=36), nullable=False),

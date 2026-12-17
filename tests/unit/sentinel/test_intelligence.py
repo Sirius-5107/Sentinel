@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 import hashlib
 import uuid
 
@@ -116,11 +116,109 @@ async def test_event_synthesiser_creates_deterministic_market_event() -> None:
     synthesiser = EventSynthesiser()
     events = await synthesiser.synthesise(articles)
 
-    assert len(events) == 1
+    # The policy decision and its effect on Treasury yields are distinct developments.
+    assert len(events) == 2
     assert events[0].asset_class == AssetClass.MACRO
     assert events[0].region == MarketRegion.US
     assert len(events[0].summary) >= 100
-    assert list(synthesiser.provenance) == [events[0].id]
+    assert set(synthesiser.provenance) == {event.id for event in events}
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_event_grouping_uses_headlines_and_preserves_sources() -> None:
+    def article(title: str) -> Article:
+        return _make_article(
+            title=title,
+            summary="A development in US technology markets.",
+            content="A development reported by a market news source.",
+            region=MarketRegion.US,
+            asset_class=AssetClass.EQUITY,
+            sector=Sector.TECHNOLOGY,
+        )
+
+    first = article("Nvidia raises revenue forecast after strong chip demand")
+    related = article("Nvidia raises revenue forecast as chip demand strengthens")
+    unrelated = article("Apple launches new smartphone with upgraded camera")
+    synthesiser = EventSynthesiser()
+    events = await synthesiser.synthesise([unrelated, first, related])
+
+    assert len(events) == 2
+    source_groups = {frozenset(ids) for ids in synthesiser.provenance.values()}
+    assert source_groups == {frozenset({first.id, related.id}), frozenset({unrelated.id})}
+    assert all("Market implications have not been assessed" in event.summary for event in events)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_similar_headlines_outside_reporting_window_remain_separate() -> None:
+    first = _make_article(
+        title="Federal Reserve holds interest rates steady",
+        summary="The Federal Reserve kept interest rates unchanged.",
+        content="Policymakers held rates steady.",
+        region=MarketRegion.US,
+        asset_class=AssetClass.MACRO,
+        sector=Sector.FINANCIALS,
+    )
+    later = first.model_copy(
+        update={
+            "id": uuid.uuid4(),
+            "published_at": first.fetched_at - timedelta(days=3),
+        }
+    )
+    assert len(await EventSynthesiser().synthesise([first, later])) == 2
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_synthesis_uses_only_provider_cited_articles() -> None:
+    first = _make_article(
+        title="Nvidia raises revenue forecast after strong chip demand",
+        summary="Nvidia raised its forecast.",
+        content="Nvidia raised its revenue forecast.",
+        region=MarketRegion.US,
+        asset_class=AssetClass.EQUITY,
+        sector=Sector.TECHNOLOGY,
+    )
+    second = _make_article(
+        title="Nvidia raises revenue forecast as chip demand strengthens",
+        summary="Nvidia raised its forecast.",
+        content="Nvidia raised its revenue forecast.",
+        region=MarketRegion.US,
+        asset_class=AssetClass.EQUITY,
+        sector=Sector.TECHNOLOGY,
+    )
+
+    class Provider:
+        async def complete(
+            self, prompt: str, *, max_tokens: int = 256, temperature: float = 0.0
+        ) -> str:
+            import json
+
+            assert str(first.id) in prompt and str(second.id) in prompt
+            return json.dumps(
+                {
+                    "title": "Nvidia raises revenue forecast",
+                    "summary": "Nvidia raised its revenue forecast. " * 4,
+                    "asset_class": "equity",
+                    "region": "us",
+                    "sector": "technology",
+                    "severity": "medium",
+                    "sentiment": "neutral",
+                    "sentiment_confidence": 0.5,
+                    "importance_score": 5,
+                    "importance_confidence": 0.5,
+                    "occurred_at": first.fetched_at.isoformat(),
+                    "source_article_ids": [str(first.id)],
+                }
+            )
+
+    synthesiser = EventSynthesiser(provider=Provider())
+    events = await synthesiser.synthesise([first, second])
+    assert len(events) == 1
+    assert synthesiser.provenance[events[0].id] == (first.id,)
+    assert await synthesiser.synthesise([]) == []
+    assert synthesiser.provenance == {}
 
 
 @pytest.mark.unit

@@ -1,0 +1,284 @@
+"""Read-only HTTP access to Sentinel's stored intelligence."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import asynccontextmanager
+import hmac
+import os
+from pathlib import Path
+from time import perf_counter
+from typing import Annotated, cast
+from uuid import UUID
+
+from dotenv import load_dotenv
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.openapi.docs import get_swagger_ui_html
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.security import APIKeyHeader, HTTPBasic, HTTPBasicCredentials
+import plotly
+from pydantic import BaseModel, StringConstraints
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
+from sqlalchemy.orm import Session, sessionmaker
+from starlette.middleware.base import RequestResponseEndpoint
+
+from sentinel.api import reads
+from sentinel.knowledge.search import KnowledgeSearch
+from sentinel.operations import record
+
+_DASHBOARD = Path(__file__).with_name("dashboard")
+_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+_basic = HTTPBasic(auto_error=False)
+KeyHeader = Annotated[str | None, Depends(_header)]
+DocsCredentials = Annotated[HTTPBasicCredentials | None, Depends(_basic)]
+Limit = Annotated[int, Query(ge=1, le=100)]
+Offset = Annotated[int, Query(ge=0, le=2_147_483_647)]
+SearchTerm = Annotated[
+    str,
+    Query(),
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=2000, pattern=r"^[^\x00]+$"),
+]
+
+
+class Page[T](BaseModel):
+    """A bounded page of records in a stable sort order."""
+
+    items: list[T]
+    limit: int
+    offset: int
+
+
+def _authorize(request: Request, key: str | None, *, challenge: str = "APIKey") -> None:
+    expected = cast("str", request.app.state.api_key)
+    if not expected:
+        raise HTTPException(503, "Sentinel API credentials are not configured.")
+    if key is None or not hmac.compare_digest(key.encode("utf-8"), expected.encode("utf-8")):
+        raise HTTPException(
+            401,
+            "A valid Sentinel API key is required.",
+            headers={
+                "WWW-Authenticate": challenge,
+            },
+        )
+
+
+def _require_key(request: Request, response: Response, key: KeyHeader) -> None:
+    _authorize(request, key)
+    response.headers["Cache-Control"] = "no-store"
+
+
+def _browser_key(request: Request, key: KeyHeader, credentials: DocsCredentials) -> None:
+    if key is None and credentials is not None:
+        key = credentials.password
+    _authorize(
+        request,
+        key,
+        challenge='Basic realm="Sentinel"',
+    )
+
+
+def _sessions(request: Request) -> Callable[[], Session]:
+    return cast("Callable[[], Session]", request.app.state.session_factory)
+
+
+def _session(factory: Annotated[Callable[[], Session], Depends(_sessions)]) -> Iterator[Session]:
+    with factory() as session:
+        yield session
+
+
+def _found[T](item: T | None, resource: str) -> T:
+    if item is None:
+        raise HTTPException(404, f"{resource} not found.")
+    return item
+
+
+Database = Annotated[Session, Depends(_session)]
+_router = APIRouter(prefix="/api/v1", dependencies=[Depends(_require_key)])
+
+
+@_router.get("/articles", tags=["Articles"])
+def articles(db: Database, limit: Limit = 20, offset: Offset = 0) -> Page[reads.ArticleSummary]:
+    """List article metadata newest first."""
+    return Page(
+        items=reads.list_articles(db, limit=limit, offset=offset), limit=limit, offset=offset
+    )
+
+
+@_router.get("/articles/{article_id}", tags=["Articles"])
+def article(article_id: UUID, db: Database) -> reads.ArticleDetail:
+    """Retrieve an article with its stored content."""
+    return _found(reads.get_article(db, article_id), "Article")
+
+
+@_router.get("/events", tags=["Events"])
+def events(db: Database, limit: Limit = 20, offset: Offset = 0) -> Page[reads.EventRead]:
+    """List market events with source references, newest first."""
+    return Page(items=reads.list_events(db, limit=limit, offset=offset), limit=limit, offset=offset)
+
+
+@_router.get("/events/{event_id}", tags=["Events"])
+def event(event_id: UUID, db: Database) -> reads.EventRead:
+    """Retrieve an event and the articles that support it."""
+    return _found(reads.get_event(db, event_id), "Market event")
+
+
+@_router.get("/briefs", tags=["Briefs"])
+def briefs(db: Database, limit: Limit = 20, offset: Offset = 0) -> Page[reads.BriefSummary]:
+    """List persisted briefs by coverage date."""
+    return Page(items=reads.list_briefs(db, limit=limit, offset=offset), limit=limit, offset=offset)
+
+
+@_router.get("/briefs/{brief_id}", tags=["Briefs"])
+def brief(brief_id: UUID, db: Database) -> reads.BriefRead:
+    """Retrieve a persisted brief with ordered sections and linked events."""
+    return _found(reads.get_brief(db, brief_id), "Brief")
+
+
+@_router.get("/entities/{kind}", tags=["Entities"])
+def entities(
+    kind: reads.EntityKind, db: Database, limit: Limit = 20, offset: Offset = 0
+) -> Page[reads.Entity]:
+    """List entities of the requested type."""
+    return Page(
+        items=reads.list_entities(db, kind, limit=limit, offset=offset), limit=limit, offset=offset
+    )
+
+
+@_router.get("/entities/{kind}/{entity_id}", tags=["Entities"])
+def entity(kind: reads.EntityKind, entity_id: UUID, db: Database) -> reads.Entity:
+    """Retrieve one company, person, organization, or theme by its ID."""
+    return _found(reads.get_entity(db, kind, entity_id), "Entity")
+
+
+@_router.get("/search", tags=["Search"])
+def search(
+    q: SearchTerm, factory: Annotated[Callable[[], Session], Depends(_sessions)], limit: Limit = 20
+) -> list[reads.EventRead]:
+    """Rank matching market events with PostgreSQL full-text search."""
+    with factory() as session:
+        if session.get_bind().dialect.name != "postgresql":
+            raise HTTPException(503, "Full-text search requires PostgreSQL.")
+    return [
+        reads.EventRead(
+            event=hit.event,
+            articles=[
+                reads.ArticleRef.model_validate(source, from_attributes=True)
+                for source in hit.articles
+            ],
+        )
+        for hit in KnowledgeSearch(factory).search_events(q, limit=limit)
+    ]
+
+
+def create_app(
+    *, api_key: str | None = None, session_factory: Callable[[], Session] | None = None
+) -> FastAPI:
+    """Build an app with optional credentials and sessions supplied by the caller."""
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        load_dotenv()
+        application.state.api_key = (
+            api_key if api_key is not None else os.getenv("SENTINEL_API_KEY", "").strip()
+        )
+        if session_factory is not None:
+            application.state.session_factory = session_factory
+            yield
+            return
+        from sentinel.db.session import get_database_url
+
+        engine = create_engine(get_database_url())
+        application.state.session_factory = sessionmaker(
+            engine, autoflush=False, expire_on_commit=False
+        )
+        try:
+            yield
+        finally:
+            engine.dispose()
+
+    application = FastAPI(
+        title="Sentinel API",
+        version="1.0.0",
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
+    application.include_router(_router)
+
+    @application.middleware("http")
+    async def request_metrics(request: Request, call_next: RequestResponseEndpoint) -> Response:
+        started = perf_counter()
+        status = 500
+        try:
+            response = await call_next(request)
+            status = response.status_code
+            return response
+        finally:
+            route = getattr(request.scope.get("route"), "path", None)
+            record(
+                "http_request",
+                route=route,
+                status=status,
+                duration_ms=round((perf_counter() - started) * 1000, 2),
+            )
+
+    @application.get("/livez", include_in_schema=False)
+    def liveness() -> Response:
+        return Response(status_code=204)
+
+    @application.get("/readyz", include_in_schema=False)
+    def readiness(request: Request, db: Database) -> Response:
+        if not request.app.state.api_key:
+            return Response(status_code=503)
+        try:
+            db.execute(text("SELECT id FROM market_events LIMIT 1"))
+        except SQLAlchemyError:
+            return Response(status_code=503)
+        return Response(status_code=204)
+
+    @application.exception_handler(OperationalError)
+    async def database_unavailable(_request: Request, _exc: OperationalError) -> JSONResponse:
+        return JSONResponse({"detail": "Sentinel storage is unavailable."}, status_code=503)
+
+    @application.get("/docs", include_in_schema=False, dependencies=[Depends(_browser_key)])
+    def docs(request: Request) -> HTMLResponse:
+        response = get_swagger_ui_html(
+            openapi_url=f"{request.scope.get('root_path', '')}/openapi.json",
+            title="Sentinel API documentation",
+        )
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @application.get("/openapi.json", include_in_schema=False, dependencies=[Depends(_browser_key)])
+    def openapi() -> JSONResponse:
+        return JSONResponse(application.openapi(), headers={"Cache-Control": "no-store"})
+
+    @application.get("/dashboard", include_in_schema=False, dependencies=[Depends(_browser_key)])
+    def dashboard() -> FileResponse:
+        return FileResponse(_DASHBOARD / "index.html", headers={"Cache-Control": "no-store"})
+
+    @application.get(
+        "/dashboard/events", include_in_schema=False, dependencies=[Depends(_browser_key)]
+    )
+    def dashboard_events(db: Database, response: Response) -> list[reads.EventRead]:
+        response.headers["Cache-Control"] = "no-store"
+        return reads.list_events(db, limit=100, offset=0)
+
+    @application.get("/dashboard/plotly.js", include_in_schema=False)
+    def dashboard_plotly() -> FileResponse:
+        return FileResponse(Path(plotly.__file__).parent / "package_data" / "plotly.min.js")
+
+    @application.get("/dashboard/dashboard.js", include_in_schema=False)
+    def dashboard_script() -> FileResponse:
+        return FileResponse(_DASHBOARD / "dashboard.js")
+
+    @application.get("/dashboard/dashboard.css", include_in_schema=False)
+    def dashboard_styles() -> FileResponse:
+        return FileResponse(_DASHBOARD / "dashboard.css")
+
+    return application
+
+
+app = create_app()

@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+from calendar import timegm
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 import hashlib
-from time import mktime, struct_time
+from time import struct_time
 
 import feedparser
-from pydantic import HttpUrl
+from loguru import logger
+from pydantic import HttpUrl, ValidationError
 
 from sentinel.collector.base import BaseCollector
 from sentinel_core.enums import ArticleStatus
@@ -37,7 +39,7 @@ class RSSCollector(BaseCollector):
                 raise ValueError("RSS entry datetimes must be timezone-aware.")
             return value.astimezone(UTC)
         if isinstance(value, struct_time):
-            return datetime.fromtimestamp(mktime(value), tz=UTC)
+            return datetime.fromtimestamp(timegm(value), tz=UTC)
         if isinstance(value, str):
             try:
                 parsed = parsedate_to_datetime(value)
@@ -94,18 +96,23 @@ class RSSCollector(BaseCollector):
                     if isinstance(published_text, str):
                         published_at = self._coerce_datetime(published_text)
 
-                yield Article(
-                    source_id=source.id,
-                    title=title,
-                    url=HttpUrl(link),
-                    content=content,
-                    summary=summary,
-                    published_at=published_at,
-                    fetched_at=datetime.now(tz=UTC),
-                    language=source.language,
-                    status=ArticleStatus.INGESTED,
-                    content_hash=hashlib.sha256(f"{title}{link}".encode()).hexdigest(),
-                )
+                try:
+                    article = Article(
+                        source_id=source.id,
+                        title=title,
+                        url=HttpUrl(link),
+                        content=content[:100_000] if content else None,
+                        summary=summary[:2000] if summary else None,
+                        published_at=published_at,
+                        fetched_at=datetime.now(tz=UTC),
+                        language=source.language,
+                        status=ArticleStatus.INGESTED,
+                        content_hash=hashlib.sha256(f"{title}{link}".encode()).hexdigest(),
+                    )
+                except ValidationError:
+                    logger.warning("Skipping invalid RSS entry from {}", source.name)
+                    continue
+                yield article
 
         return _generate()
 

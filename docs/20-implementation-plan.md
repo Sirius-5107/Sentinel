@@ -231,7 +231,7 @@ High — prompt engineering and output quality validation.
 
 ## Phase 5 — Knowledge Base
 
-**Status:** Architecture resolved
+**Status:** Complete
 
 > **Architecture decision:** Phase 5 treats `MarketEvent` as the canonical historical intelligence object. It does not introduce a second event/signal/insight model. Knowledge updates consume validated Phase 4 outputs independently of DailyReport assembly. See `docs/decisions/ADR-0003-knowledge-base-architecture.md`.
 
@@ -279,6 +279,13 @@ Daily report assembly is not the persistence trigger for knowledge updates.
 - Knowledge ingestion can be retried independently from DailyReport generation.
 - Tests cover entity resolution, relationship persistence, provenance, idempotency, and search behaviour.
 
+Native PostgreSQL 16 and pgvector validation covered a clean upgrade, replay and
+concurrent ingestion, text and semantic ranking, source traversal, and reindexing
+after event text changes. A local load check used 5,000 embedded events, 500
+companies, and 100 themes. Ten repeated searches returned identical ranked IDs
+and supporting articles. Semantic ranking uses exact cosine distance at this
+volume. The integration suite uses deterministic provider vectors.
+
 ### Dependencies
 Phase 4 complete. pgvector extension installed.
 
@@ -289,22 +296,26 @@ High.
 
 ## Phase 6 — Research Engine
 
-**Status:** Planned
+**Status:** Local generation implemented. Scheduled publication is a Phase 7 dependency.
 
 ### Objectives
 Generate long-form, investment-grade research documents.
 
 ### Deliverables
-- `sentinel/research/dossier.py` — company dossiers
-- `sentinel/research/theme_report.py` — investment theme reports
-- `sentinel/research/sector.py` — sector analysis
-- `sentinel/research/outlook.py` — weekly and monthly outlook generation
-- Report templates
+- Company dossiers, theme reports, sector analysis, and weekly and monthly outlooks
+- Shared Markdown templates and format-specific analysis in `sentinel/research/reports.py`
+- Local generation through `sentinel research`, with Markdown export
 
 ### Exit Criteria
 - Company dossier generated on demand within 30 seconds
 - Weekly outlook published every Monday at 07:00 UTC
 - All reports pass quality review checklist
+
+Review each report for correct subject identity and UTC period, citations for
+reported developments, a clear distinction between stored assessments and
+follow-up questions, and explicit gaps when coverage is sparse. The CLI can
+generate the completed weekly period on Monday. Scheduling and delivering
+that artifact at 07:00 UTC belongs to Phase 7.
 
 ### Dependencies
 Phase 5 complete.
@@ -316,14 +327,19 @@ High.
 
 ## Phase 7 — Publishing
 
-**Status:** Planned
+**Status:** Live manual delivery and deduplication verified on December 17,
+2026. The publishing CLI created a verification page whose section heading,
+list item, and article link were confirmed through the Notion API. Replaying
+the delivery key with both the original and a fresh queue resolved to the same
+page. Scheduled delivery deadlines still require observation with an
+always-running worker.
 
 ### Objectives
 Publish research to Notion and other configured channels.
 
 ### Deliverables
 - `sentinel/publish/notion.py` — Notion publisher
-- `sentinel/publish/formatter.py` — output formatting layer
+- Notion Markdown delivery with report headings, lists and article links
 - Publishing queue with retry logic
 
 ### Exit Criteria
@@ -341,7 +357,8 @@ Medium.
 
 ## Phase 8 — API
 
-**Status:** Planned
+**Status:** Complete. Verified with the native PostgreSQL integration suite and
+the local load check below.
 
 ### Objectives
 Expose Sentinel capabilities via a FastAPI REST API.
@@ -353,10 +370,27 @@ Expose Sentinel capabilities via a FastAPI REST API.
 - OpenAPI documentation
 
 ### Exit Criteria
-- All endpoints return correct responses
-- API documentation accessible at `/docs`
-- Authentication enforced on all endpoints
+- Article, event, brief, entity, and search endpoints use the read-only `/api/v1` prefix
+- Authenticated API documentation is accessible at `/docs`
+- API key authentication is enforced on data and documentation routes
 - Response time < 200ms for read endpoints at target load
+
+The local ASGI load check used PostgreSQL 16 with 5,000 articles, 5,000 events,
+500 companies, and 90 briefs. Each route received 120 measured requests from
+eight concurrent clients. The broad search requested the top 20 of 5,000
+matching events. The 1,080 measured requests completed without errors.
+
+| Route | p95 (ms) |
+|---|---:|
+| Articles list | 20.0 |
+| Article detail | 13.8 |
+| Events list | 42.7 |
+| Event detail | 25.5 |
+| Companies list | 22.9 |
+| Company detail | 32.0 |
+| Briefs list | 31.4 |
+| Brief detail | 30.7 |
+| Broad search | 62.5 |
 
 ### Dependencies
 Phase 5 complete.
@@ -368,7 +402,9 @@ Medium.
 
 ## Phase 9 — Dashboard
 
-**Status:** Planned
+**Status:** Complete. Verified locally in a browser at desktop and mobile sizes.
+The FastAPI application serves `/dashboard` with the same API key used for
+documentation.
 
 ### Objectives
 Provide an interactive intelligence dashboard and operational CLI.
@@ -377,6 +413,10 @@ Provide an interactive intelligence dashboard and operational CLI.
 - `sentinel/cli/` — Typer CLI for operational tasks
 - Dashboard powered by Plotly
 - Market overview, sector heatmaps, signal timeline
+
+The dashboard reads up to 100 of the latest stored market events, supports
+region and sector filters, and groups the timeline by UTC date and severity.
+Chart selections show the contributing market events and their article links.
 
 ### Exit Criteria
 - Dashboard renders without errors
@@ -392,7 +432,8 @@ Medium.
 
 ## Phase 10 — Production
 
-**Status:** Planned
+**Status:** Deployment assets and local verification are in place. Container
+startup and the hosted acceptance run are pending.
 
 ### Objectives
 Harden Sentinel for continuous production operation.
@@ -410,6 +451,14 @@ Harden Sentinel for continuous production operation.
 - P99 pipeline latency within target
 - All secrets managed outside source control
 - Disaster recovery procedure documented and tested
+
+The [deployment runbook](21-deployment.md) covers startup, monitoring, backup,
+restore, and rollback. Native PostgreSQL recovery restored search results and
+their citations. SQLite recovery preserved pending jobs and delivery receipts.
+In 100 local brief runs with one RSS feed containing 20 items, mocked Notion
+responses, and 25 ms of simulated latency per HTTP call, p99 from collection
+through receipt was 330.2 ms with no failures. Production latency and the
+30-day acceptance window require an always-on deployment with live inputs.
 
 ### Dependencies
 All previous phases complete.

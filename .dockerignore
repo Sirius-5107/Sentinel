@@ -1,0 +1,14 @@
+.git
+.agents
+.codex
+.aws
+.env*
+**/.env*
+**/*.key
+**/*.pem
+**/*.p12
+secrets
+.venv
+**/__pycache__
+*.db*
+*.sqlite3*

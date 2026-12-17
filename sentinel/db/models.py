@@ -12,6 +12,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     String,
     Table,
     Text,
@@ -304,10 +305,15 @@ class CompanyORM(Base):
     """SQLAlchemy representation of a Company."""
 
     __tablename__ = "companies"
-    __table_args__ = (UniqueConstraint("name", name="uq_company_name"),)
+    __table_args__ = (
+        UniqueConstraint("ticker", name="uq_company_ticker"),
+        UniqueConstraint("isin", name="uq_company_isin"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     name: Mapped[str] = mapped_column(String(300), nullable=False)
+    ticker: Mapped[str | None] = mapped_column(String(21), nullable=True)
+    isin: Mapped[str | None] = mapped_column(String(12), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
@@ -330,6 +336,8 @@ class CompanyORM(Base):
         return cls(
             id=str(company.id),
             name=company.name,
+            ticker=company.ticker,
+            isin=company.isin,
             created_at=_required_utc(company.created_at),
             updated_at=_required_utc(company.updated_at),
         )
@@ -339,6 +347,8 @@ class CompanyORM(Base):
         return Company(
             id=uuid.UUID(self.id),
             name=self.name,
+            ticker=self.ticker,
+            isin=self.isin,
             created_at=_required_utc(self.created_at),
             updated_at=_required_utc(self.updated_at),
         )
@@ -348,10 +358,10 @@ class PersonORM(Base):
     """SQLAlchemy representation of a Person."""
 
     __tablename__ = "people"
-    __table_args__ = (UniqueConstraint("name", name="uq_person_name"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     name: Mapped[str] = mapped_column(String(200), nullable=False)
+    organization_name: Mapped[str | None] = mapped_column(String(300), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
@@ -374,6 +384,7 @@ class PersonORM(Base):
         return cls(
             id=str(person.id),
             name=person.full_name,
+            organization_name=person.organization_name,
             created_at=_required_utc(person.created_at),
             updated_at=_required_utc(person.updated_at),
         )
@@ -383,6 +394,7 @@ class PersonORM(Base):
         return Person(
             id=uuid.UUID(self.id),
             full_name=self.name,
+            organization_name=self.organization_name,
             created_at=_required_utc(self.created_at),
             updated_at=_required_utc(self.updated_at),
         )
@@ -392,10 +404,14 @@ class OrganizationORM(Base):
     """SQLAlchemy representation of an Organization."""
 
     __tablename__ = "organizations"
-    __table_args__ = (UniqueConstraint("name", name="uq_organization_name"),)
+    __table_args__ = (
+        UniqueConstraint("name", name="uq_organization_name"),
+        Index("uq_organization_abbreviation", "abbreviation", unique=True),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     name: Mapped[str] = mapped_column(String(300), nullable=False)
+    abbreviation: Mapped[str | None] = mapped_column(String(20), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
@@ -414,6 +430,7 @@ class OrganizationORM(Base):
         return cls(
             id=str(organization.id),
             name=organization.name,
+            abbreviation=organization.abbreviation,
             created_at=_required_utc(organization.created_at),
             updated_at=_required_utc(organization.updated_at),
         )
@@ -423,6 +440,7 @@ class OrganizationORM(Base):
         return Organization(
             id=uuid.UUID(self.id),
             name=self.name,
+            abbreviation=self.abbreviation,
             created_at=_required_utc(self.created_at),
             updated_at=_required_utc(self.updated_at),
         )
@@ -478,6 +496,8 @@ class MarketEventORM(Base):
     """SQLAlchemy representation of a MarketEvent."""
 
     __tablename__ = "market_events"
+    __table_args__ = (Index("uq_market_event_ingestion_key", "ingestion_key", unique=True),)
+    ingestion_key: Mapped[str | None] = mapped_column(String(80), nullable=True)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     title: Mapped[str] = mapped_column(String(300), nullable=False)

@@ -1,0 +1,77 @@
+x-app: &app
+  image: ${SENTINEL_IMAGE:-sentinel:local}
+  build:
+    context: ../..
+  init: true
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  logging:
+    driver: local
+
+x-database: &database
+  SENTINEL_DB_HOST: postgres
+  SENTINEL_DB_NAME: sentinel
+  SENTINEL_DB_USER: sentinel
+  SENTINEL_DB_PASSWORD: ${SENTINEL_DB_PASSWORD:?Set SENTINEL_DB_PASSWORD}
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: sentinel
+      POSTGRES_USER: sentinel
+      POSTGRES_PASSWORD: ${SENTINEL_DB_PASSWORD:?Set SENTINEL_DB_PASSWORD}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD, pg_isready, -U, sentinel, -d, sentinel]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    logging:
+      driver: local
+
+  migrate:
+    <<: *app
+    command: [alembic, upgrade, head]
+    environment: *database
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *app
+    restart: unless-stopped
+    environment:
+      <<: *database
+      SENTINEL_API_KEY: ${SENTINEL_API_KEY:?Set SENTINEL_API_KEY}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${SENTINEL_HTTP_PORT:-8000}:8000"
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/readyz', timeout=3).close()"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+
+  publisher:
+    <<: *app
+    profiles: [publishing]
+    restart: unless-stopped
+    command: [sentinel, publish, run, --scheduled, --queue, /var/lib/sentinel/publish.sqlite3]
+    environment:
+      <<: *database
+      NOTION_API_KEY: ${NOTION_API_KEY:-}
+      NOTION_PARENT_PAGE_ID: ${NOTION_PARENT_PAGE_ID:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      - publishing:/var/lib/sentinel
+
+volumes:
+  postgres:
+  publishing:

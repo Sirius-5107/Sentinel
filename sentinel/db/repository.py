@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from typing import TypeVar, cast
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -32,6 +33,44 @@ from sentinel_core.models.source import Source
 from sentinel_core.models.theme import Theme
 
 KnowledgeEntityT = TypeVar("KnowledgeEntityT", CompanyORM, PersonORM, OrganizationORM, ThemeORM)
+
+
+@contextmanager
+def _knowledge_transaction(session_factory: Callable[[], Session]) -> Iterator[Session]:
+    """Serialize knowledge resolution and its relationship writes per database."""
+    with session_factory() as session, session.begin():
+        dialect = session.get_bind().dialect.name
+        if dialect == "postgresql":
+            session.execute(text("SELECT pg_advisory_xact_lock(1397050964)"))
+        elif dialect == "sqlite":
+            session.execute(text("BEGIN IMMEDIATE"))
+        else:
+            raise ValueError(f"Knowledge resolution does not support database dialect {dialect}.")
+        yield session
+
+
+def _normalise_entity_name(name: str) -> str:
+    """Normalize whitespace and case for deterministic typed-name identity."""
+    return " ".join(name.split()).casefold()
+
+
+def _find_by_normalised_name[EntityORMT: (CompanyORM, PersonORM, OrganizationORM, ThemeORM)](
+    session: Session,
+    model: type[EntityORMT],
+    name: str,
+) -> EntityORMT | None:
+    """Find one typed row by normalized name, rejecting ambiguous legacy identities."""
+    normalized = _normalise_entity_name(name)
+    # ponytail: portable internal-whitespace matching scans the typed table; add an index only if
+    # entity volume justifies a schema change.
+    matches = [
+        row
+        for row in session.scalars(select(model)).all()
+        if _normalise_entity_name(row.name) == normalized
+    ]
+    if len(matches) > 1:
+        raise ValueError(f"Multiple {model.__name__} records match normalized name {name!r}.")
+    return matches[0] if matches else None
 
 
 def _with_new_relationships[RelationshipT: (CompanyORM, PersonORM, OrganizationORM, ThemeORM)](
@@ -141,21 +180,39 @@ class CompanyRepository:
         """Create a repository using the configured SQLAlchemy session factory."""
         self._session_factory = session_factory
 
+    @contextmanager
+    def transaction(self) -> Iterator[Session]:
+        """Open a serialized knowledge transaction."""
+        with _knowledge_transaction(self._session_factory) as session:
+            yield session
+
     def save_company(self, company: Company) -> Company:
         """Save a company or return the existing record for the same name."""
-        with self._session_factory() as session:
-            existing = session.scalar(select(CompanyORM).where(CompanyORM.name == company.name))
-            if existing is not None:
-                return existing.to_domain()
+        with _knowledge_transaction(self._session_factory) as session:
+            existing = list(
+                session.scalars(select(CompanyORM).where(CompanyORM.name == company.name))
+            )
+            if len(existing) > 1:
+                raise ValueError(f"Ambiguous company name: {company.name}")
+            if existing:
+                row = existing[0]
+                if (company.ticker and company.ticker != row.ticker) or (
+                    company.isin and company.isin != row.isin
+                ):
+                    raise ValueError(
+                        f"Company identity conflicts with existing name: {company.name}"
+                    )
+                return row.to_domain()
             orm = CompanyORM.from_domain(company)
             session.add(orm)
-            try:
-                session.commit()
-            except IntegrityError as exc:
-                session.rollback()
-                raise ValueError(f"Company already exists: {company.name}") from exc
-            session.refresh(orm)
+            session.flush()
             return orm.to_domain()
+
+    def get_by_normalized_name(self, name: str) -> Company | None:
+        """Return the unique Company matching a normalized exact name."""
+        with self._session_factory() as session:
+            row = _find_by_normalised_name(session, CompanyORM, name)
+            return row.to_domain() if row is not None else None
 
 
 class PersonRepository:
@@ -167,19 +224,36 @@ class PersonRepository:
 
     def save_person(self, person: Person) -> Person:
         """Save a person or return the existing record for the same name."""
-        with self._session_factory() as session:
-            existing = session.scalar(select(PersonORM).where(PersonORM.name == person.full_name))
-            if existing is not None:
-                return existing.to_domain()
+        with _knowledge_transaction(self._session_factory) as session:
+            existing = list(
+                session.scalars(select(PersonORM).where(PersonORM.name == person.full_name))
+            )
+            if person.organization_name:
+                matching = [
+                    row
+                    for row in existing
+                    if row.organization_name
+                    and _normalise_entity_name(row.organization_name)
+                    == _normalise_entity_name(person.organization_name)
+                ]
+                if any(not row.organization_name for row in existing):
+                    raise ValueError(f"Ambiguous person name: {person.full_name}")
+            else:
+                matching = existing
+            if len(matching) > 1:
+                raise ValueError(f"Ambiguous person name: {person.full_name}")
+            if matching:
+                return matching[0].to_domain()
             orm = PersonORM.from_domain(person)
             session.add(orm)
-            try:
-                session.commit()
-            except IntegrityError as exc:
-                session.rollback()
-                raise ValueError(f"Person already exists: {person.full_name}") from exc
-            session.refresh(orm)
+            session.flush()
             return orm.to_domain()
+
+    def get_by_normalized_name(self, name: str) -> Person | None:
+        """Return the unique Person matching a normalized exact name."""
+        with self._session_factory() as session:
+            row = _find_by_normalised_name(session, PersonORM, name)
+            return row.to_domain() if row is not None else None
 
 
 class OrganizationRepository:
@@ -207,6 +281,12 @@ class OrganizationRepository:
             session.refresh(orm)
             return orm.to_domain()
 
+    def get_by_normalized_name(self, name: str) -> Organization | None:
+        """Return the unique Organization matching a normalized exact name."""
+        with self._session_factory() as session:
+            row = _find_by_normalised_name(session, OrganizationORM, name)
+            return row.to_domain() if row is not None else None
+
 
 class ThemeRepository:
     """Persist Theme records with deterministic exact-name identity."""
@@ -231,6 +311,12 @@ class ThemeRepository:
             session.refresh(orm)
             return orm.to_domain()
 
+    def get_by_normalized_name(self, name: str) -> Theme | None:
+        """Return the unique Theme matching a normalized exact name."""
+        with self._session_factory() as session:
+            row = _find_by_normalised_name(session, ThemeORM, name)
+            return row.to_domain() if row is not None else None
+
 
 class MarketEventRepository:
     """Persist a validated MarketEvent and its supporting Article provenance."""
@@ -246,48 +332,73 @@ class MarketEventRepository:
         source_article_ids: Sequence[uuid.UUID],
     ) -> MarketEvent:
         """Persist a MarketEvent with its supporting Article provenance."""
+        with self._session_factory() as session, session.begin():
+            return self.save_in_session(session, event, source_article_ids=source_article_ids)
+
+    @staticmethod
+    def save_in_session(
+        session: Session,
+        event: MarketEvent,
+        *,
+        source_article_ids: Sequence[uuid.UUID],
+        ingestion_key: str | None = None,
+    ) -> MarketEvent:
+        """Write the event and validated evidence as part of a caller-owned transaction."""
         normalized = list(dict.fromkeys(uuid.UUID(str(item)) for item in source_article_ids))
         if not normalized:
             raise ValueError("A persisted MarketEvent requires at least one supporting Article.")
 
-        with self._session_factory() as session:
-            article_rows = session.scalars(
-                select(ArticleORM).where(ArticleORM.id.in_([str(item) for item in normalized]))
-            ).all()
-            if len(article_rows) != len(normalized):
-                found = {uuid.UUID(row.id) for row in article_rows}
-                missing = [str(item) for item in normalized if item not in found]
-                raise ValueError(
-                    "MarketEvent provenance references Article IDs that do not exist "
-                    f"in the database: {', '.join(missing)}"
-                )
+        article_rows = session.scalars(
+            select(ArticleORM).where(ArticleORM.id.in_([str(item) for item in normalized]))
+        ).all()
+        if len(article_rows) != len(normalized):
+            found = {uuid.UUID(row.id) for row in article_rows}
+            missing = [str(item) for item in normalized if item not in found]
+            raise ValueError(
+                "MarketEvent provenance references Article IDs that do not exist "
+                f"in the database: {', '.join(missing)}"
+            )
 
-            event_orm = session.get(MarketEventORM, str(event.id))
-            if event_orm is None:
-                event_orm = MarketEventORM.from_domain(event)
-                session.add(event_orm)
-            else:
-                event_orm.title = event.title
-                event_orm.summary = event.summary
-                event_orm.asset_class = event.asset_class.value
-                event_orm.region = event.region.value
-                event_orm.sector = event.sector.value if event.sector is not None else None
-                event_orm.severity = event.severity.value
-                event_orm.sentiment = event.sentiment.value
-                event_orm.sentiment_confidence = float(event.sentiment_confidence)
-                event_orm.importance_score = float(event.importance_score)
-                event_orm.importance_confidence = float(event.importance_confidence)
-                event_orm.occurred_at = event.occurred_at
-                event_orm.market_id = str(event.market_id) if event.market_id is not None else None
-                event_orm.embedding_id = (
-                    str(event.embedding_id) if event.embedding_id is not None else None
-                )
-                event_orm.updated_at = event.updated_at
+        if ingestion_key is not None:
+            recorded = session.scalar(
+                select(MarketEventORM).where(MarketEventORM.ingestion_key == ingestion_key)
+            )
+            if recorded is not None:
+                if {article.id for article in recorded.articles} != {
+                    row.id for row in article_rows
+                }:
+                    raise ValueError("Event replay key already has different evidence.")
+                return recorded.to_domain()
+        event_orm = session.get(MarketEventORM, str(event.id))
+        if event_orm is None:
+            event_orm = MarketEventORM.from_domain(event)
+            event_orm.ingestion_key = ingestion_key
+            session.add(event_orm)
+        else:
+            if ingestion_key is not None:
+                if event_orm.ingestion_key not in (None, ingestion_key):
+                    raise ValueError("MarketEvent already has a different replay key.")
+                event_orm.ingestion_key = ingestion_key
+            event_orm.title = event.title
+            event_orm.summary = event.summary
+            event_orm.asset_class = event.asset_class.value
+            event_orm.region = event.region.value
+            event_orm.sector = event.sector.value if event.sector is not None else None
+            event_orm.severity = event.severity.value
+            event_orm.sentiment = event.sentiment.value
+            event_orm.sentiment_confidence = float(event.sentiment_confidence)
+            event_orm.importance_score = float(event.importance_score)
+            event_orm.importance_confidence = float(event.importance_confidence)
+            event_orm.occurred_at = event.occurred_at
+            event_orm.market_id = str(event.market_id) if event.market_id is not None else None
+            event_orm.embedding_id = (
+                str(event.embedding_id) if event.embedding_id is not None else None
+            )
+            event_orm.updated_at = event.updated_at
 
-            event_orm.articles = list(article_rows)
-            session.commit()
-            session.refresh(event_orm)
-            return event_orm.to_domain()
+        event_orm.articles = list(article_rows)
+        session.flush()
+        return event_orm.to_domain()
 
 
 class KnowledgeRepository:
@@ -296,6 +407,12 @@ class KnowledgeRepository:
     def __init__(self, session_factory: Callable[[], Session]) -> None:
         """Create a repository using the configured SQLAlchemy session factory."""
         self._session_factory = session_factory
+
+    @contextmanager
+    def transaction(self) -> Iterator[Session]:
+        """Commit an ingestion as one unit, or roll it back on failure."""
+        with _knowledge_transaction(self._session_factory) as session:
+            yield session
 
     @staticmethod
     def _normalise_ids(values: Sequence[uuid.UUID] | None) -> list[uuid.UUID]:
@@ -331,60 +448,78 @@ class KnowledgeRepository:
         person_ids: Sequence[uuid.UUID] | None = None,
         organization_ids: Sequence[uuid.UUID] | None = None,
         theme_ids: Sequence[uuid.UUID] | None = None,
+        session: Session | None = None,
     ) -> MarketEvent:
         """Add typed-knowledge relationships to an existing MarketEvent."""
+        if session is not None:
+            return self._save_market_event_knowledge(
+                session, market_event_id, company_ids, person_ids, organization_ids, theme_ids
+            )
         with self._session_factory() as session:
-            event_orm = session.get(MarketEventORM, str(market_event_id))
-            if event_orm is None:
-                raise ValueError(f"MarketEvent {market_event_id} does not exist in the database.")
-
-            companies = cast(
-                "list[CompanyORM]",
-                self._load_entity_rows(
-                    session,
-                    CompanyORM,
-                    self._normalise_ids(company_ids),
-                    label="Company",
-                ),
+            result = self._save_market_event_knowledge(
+                session, market_event_id, company_ids, person_ids, organization_ids, theme_ids
             )
-            people = cast(
-                "list[PersonORM]",
-                self._load_entity_rows(
-                    session,
-                    PersonORM,
-                    self._normalise_ids(person_ids),
-                    label="Person",
-                ),
-            )
-            organizations = cast(
-                "list[OrganizationORM]",
-                self._load_entity_rows(
-                    session,
-                    OrganizationORM,
-                    self._normalise_ids(organization_ids),
-                    label="Organization",
-                ),
-            )
-            themes = cast(
-                "list[ThemeORM]",
-                self._load_entity_rows(
-                    session,
-                    ThemeORM,
-                    self._normalise_ids(theme_ids),
-                    label="Theme",
-                ),
-            )
-
-            event_orm.companies = _with_new_relationships(event_orm.companies, companies)
-            event_orm.people = _with_new_relationships(event_orm.people, people)
-            event_orm.organizations = _with_new_relationships(
-                event_orm.organizations, organizations
-            )
-            event_orm.themes = _with_new_relationships(event_orm.themes, themes)
-
             session.commit()
-            session.refresh(event_orm)
-            return event_orm.to_domain()
+            return result
+
+    def _save_market_event_knowledge(
+        self,
+        session: Session,
+        market_event_id: uuid.UUID,
+        company_ids: Sequence[uuid.UUID] | None,
+        person_ids: Sequence[uuid.UUID] | None,
+        organization_ids: Sequence[uuid.UUID] | None,
+        theme_ids: Sequence[uuid.UUID] | None,
+    ) -> MarketEvent:
+        event_orm = session.get(MarketEventORM, str(market_event_id))
+        if event_orm is None:
+            raise ValueError(f"MarketEvent {market_event_id} does not exist in the database.")
+        if not event_orm.articles:
+            raise ValueError(f"MarketEvent {market_event_id} has no supporting Articles.")
+
+        companies = cast(
+            "list[CompanyORM]",
+            self._load_entity_rows(
+                session,
+                CompanyORM,
+                self._normalise_ids(company_ids),
+                label="Company",
+            ),
+        )
+        people = cast(
+            "list[PersonORM]",
+            self._load_entity_rows(
+                session,
+                PersonORM,
+                self._normalise_ids(person_ids),
+                label="Person",
+            ),
+        )
+        organizations = cast(
+            "list[OrganizationORM]",
+            self._load_entity_rows(
+                session,
+                OrganizationORM,
+                self._normalise_ids(organization_ids),
+                label="Organization",
+            ),
+        )
+        themes = cast(
+            "list[ThemeORM]",
+            self._load_entity_rows(
+                session,
+                ThemeORM,
+                self._normalise_ids(theme_ids),
+                label="Theme",
+            ),
+        )
+
+        event_orm.companies = _with_new_relationships(event_orm.companies, companies)
+        event_orm.people = _with_new_relationships(event_orm.people, people)
+        event_orm.organizations = _with_new_relationships(event_orm.organizations, organizations)
+        event_orm.themes = _with_new_relationships(event_orm.themes, themes)
+
+        return event_orm.to_domain()
 
     def save_company_theme_links(
         self,

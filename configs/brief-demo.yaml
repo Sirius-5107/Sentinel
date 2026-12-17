@@ -1,0 +1,6 @@
+# Primary-source feed for a narrow US monetary policy brief.
+sources:
+  rss:
+    - name: Federal Reserve monetary policy releases
+      url: "https://www.federalreserve.gov/feeds/press_monetary.xml"
+      category: us

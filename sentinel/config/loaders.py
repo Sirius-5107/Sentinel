@@ -21,6 +21,7 @@ class SourceConfig(BaseModel):
     url: str = Field(min_length=1, max_length=2048)
     enabled: bool = True
     category: str = "macro"
+    source_type: SourceType = SourceType.RSS
     weight: float = 1.0
 
     @field_validator("name")
@@ -106,6 +107,7 @@ def load_source_configs(path: str | Path = "configs/sources.yaml") -> list[Sourc
                 url=item.get("url", ""),
                 enabled=bool(item.get("enabled", True)),
                 category=str(item.get("category", group_name)),
+                source_type=SourceType(group_name),
                 weight=float(item.get("weight", 1.0)),
             )
             if candidate.enabled:
@@ -118,23 +120,11 @@ def load_sources(path: str | Path = "configs/sources.yaml") -> list[Source]:
     resolved: list[Source] = []
     for config in load_source_configs(path):
         category = config.category.lower()
-        source_type: SourceType
-        if category == "rss":
-            source_type = SourceType.RSS
-        elif category == "scrape":
-            source_type = SourceType.SCRAPE
-        elif category == "dynamic":
-            source_type = SourceType.DYNAMIC
-        elif category == "api":
-            source_type = SourceType.API
-        else:
-            source_type = SourceType.RSS
-
         resolved.append(
             Source(
                 name=config.name,
                 url=HttpUrl(config.url),
-                source_type=source_type,
+                source_type=config.source_type,
                 status=SourceStatus.ACTIVE,
                 region=_category_to_region(category),
                 asset_class=_category_to_asset_class(category),

@@ -1,6 +1,6 @@
 # Architecture
 
-**Status:** Active — Phase 4 complete; Phase 5 architecture resolved
+**Status:** Active. Phase 5 complete.
 **Version:** 1.0
 
 ---
@@ -109,9 +109,15 @@ All external integrations are isolated behind interface classes defined in `sent
 
 ## 5. API Architecture
 
-FastAPI serves the REST API for external consumption. The API is implemented in `sentinel/api/` and consumes `sentinel_core` models directly for request/response schemas.
+FastAPI serves the read-only REST API under `/api/v1`. The HTTP layer uses
+request-scoped database sessions and projects stored records into response models.
+Event responses include supporting article links, and brief responses include
+ordered sections with referenced event IDs. Search uses the PostgreSQL full-text
+index through the knowledge layer.
 
-Authentication: API key (Phase 8).
+Data routes require the configured `X-API-Key`. The OpenAPI schema and Swagger
+UI also require authentication. Browser access to the documentation accepts the
+same key as the HTTP Basic password.
 
 ---
 
@@ -338,6 +344,12 @@ Initial retrieval surfaces:
 | Evidence traversal | Articles through provenance | Inspect supporting source material |
 
 Search results must preserve enough identity/provenance to trace returned intelligence back to source evidence.
+
+The knowledge CLI can replay a UTC day of retained RSS coverage without building
+a report. PostgreSQL indexes event and entity text, and pgvector ranks event
+embeddings within a single configured model. Embedding indexing can run
+independently. Updated event text remains available in full-text search
+immediately and returns to semantic search after reindexing.
 
 ### 10.6 Country Decision
 

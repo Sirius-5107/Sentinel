@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 import json
+import re
 import uuid
 
 from pydantic import BaseModel, Field, field_validator
@@ -16,6 +17,31 @@ from sentinel_core.exceptions.base import IntelligenceError
 from sentinel_core.interfaces.protocols import LLMProviderProtocol
 from sentinel_core.models import Article, MarketEvent
 from sentinel_core.types import ConfidenceScore, ImportanceScore
+
+_TITLE_STOP_WORDS = frozenset(
+    {
+        "and",
+        "after",
+        "amid",
+        "are",
+        "for",
+        "from",
+        "has",
+        "have",
+        "into",
+        "its",
+        "new",
+        "that",
+        "the",
+        "their",
+        "this",
+        "with",
+        "will",
+        "says",
+        "said",
+    }
+)
+_EVENT_WINDOW = timedelta(hours=48)
 
 
 class MarketEventCandidate(BaseModel):
@@ -77,46 +103,63 @@ class EventSynthesiser:
         articles: Sequence[Article],
         *,
         provider: LLMProviderProtocol | None = None,
+        require_provider_output: bool = False,
     ) -> list[MarketEvent]:
         """Create a validated MarketEvent for each deterministic evidence group."""
+        self._provenance.clear()
         if not articles:
             return []
-
-        self._provenance.clear()
         grouped = self._group_articles(articles)
         events: list[MarketEvent] = []
         for group in grouped:
-            synthesised = await self._synthesise_group(group, provider=provider)
+            synthesised = await self._synthesise_group(
+                group, provider=provider, require_provider_output=require_provider_output
+            )
             events.append(synthesised.market_event)
             self._provenance[synthesised.market_event.id] = synthesised.source_article_ids
         return events
 
     def _group_articles(self, articles: Sequence[Article]) -> list[list[Article]]:
-        """Deterministically group related articles by region and asset class."""
-        buckets: dict[
-            tuple[AssetClass | None, MarketRegion | None, Sector | None],
-            list[Article],
-        ] = {}
+        """Group close, similar headlines without chaining unrelated articles."""
+        groups: list[list[Article]] = []
         for article in sorted(
             articles,
             key=lambda item: (item.published_at or item.fetched_at, item.id),
         ):
-            key = (
-                article.asset_class,
-                article.region,
-                article.sector,
-            )
-            buckets.setdefault(key, []).append(article)
-        return [
-            sorted(group, key=lambda item: item.published_at or item.fetched_at)
-            for group in buckets.values()
-        ]
+            for group in groups:
+                if all(self._same_event(article, previous) for previous in group):
+                    group.append(article)
+                    break
+            else:
+                groups.append([article])
+        return groups
+
+    @staticmethod
+    def _same_event(left: Article, right: Article) -> bool:
+        """Use conservative headline overlap within a bounded reporting window."""
+        if (left.asset_class, left.region, left.sector) != (
+            right.asset_class,
+            right.region,
+            right.sector,
+        ):
+            return False
+        left_time = left.published_at or left.fetched_at
+        right_time = right.published_at or right.fetched_at
+        if abs(left_time - right_time) > _EVENT_WINDOW:
+            return False
+        left_words = set(re.findall(r"[a-z0-9]+", left.title.casefold())) - _TITLE_STOP_WORDS
+        right_words = set(re.findall(r"[a-z0-9]+", right.title.casefold())) - _TITLE_STOP_WORDS
+        shared = len(left_words & right_words)
+        # shortcut: lexical overlap can miss paraphrases or conflate similar headlines;
+        # replace after evaluation against a labeled event dataset.
+        return shared >= 2 and shared / len(left_words | right_words) >= 0.5
 
     async def _synthesise_group(
         self,
         group: Sequence[Article],
         *,
         provider: LLMProviderProtocol | None = None,
+        require_provider_output: bool = False,
     ) -> SynthesisedMarketEvent:
         """Validate one group into a single MarketEvent."""
         source_ids = tuple(article.id for article in group)
@@ -142,9 +185,11 @@ class EventSynthesiser:
             candidate = self._parse_candidate(raw)
 
         if candidate is None:
-            candidate = self._fallback_candidate(group)
-
-        valid = self._validate_candidate(candidate, group)
+            if require_provider_output:
+                raise IntelligenceError("Model output did not match the event schema.")
+            valid = self._fallback_candidate(group)
+        else:
+            valid = self._validate_candidate(candidate, group)
         event = MarketEvent(
             title=valid.title,
             summary=valid.summary,
@@ -158,7 +203,9 @@ class EventSynthesiser:
             importance_confidence=valid.importance_confidence,
             occurred_at=valid.occurred_at,
         )
-        return SynthesisedMarketEvent(market_event=event, source_article_ids=source_ids)
+        return SynthesisedMarketEvent(
+            market_event=event, source_article_ids=tuple(valid.source_article_ids)
+        )
 
     @staticmethod
     def _fallback_candidate(group: Sequence[Article]) -> MarketEventCandidate:
@@ -167,18 +214,10 @@ class EventSynthesiser:
         asset_class = first.asset_class or AssetClass.OTHER
         region = first.region or MarketRegion.GLOBAL
         sector = first.sector or Sector.UNKNOWN
-        summary = (
-            f"{first.title}. The development described across the supporting article "
-            f"evidence is material for {region.value} {asset_class.value} markets "
-            f"because it affects the {sector.value} landscape and may change "
-            "expectations for market participants."
-        )
+        summary = "Source headlines: " + "; ".join(article.title for article in group)
+        summary = summary[:1800] + ". Market implications have not been assessed."
         if len(summary) < 100:
-            summary = (
-                f"{summary} Market participants are tracking the implications of "
-                "this development closely. Market participants are tracking the "
-                "implications of this development closely."
-            )
+            summary += " This event requires further analysis and review of its supporting sources."
         return MarketEventCandidate(
             title=first.title,
             summary=summary,

@@ -6,7 +6,7 @@ from collections.abc import Iterator
 import os
 
 from sqlalchemy import create_engine
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import URL, Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from sentinel.db.models import Base
@@ -30,10 +30,14 @@ def get_database_url() -> str:
     db_password = os.getenv("SENTINEL_DB_PASSWORD")
 
     if db_host and db_name and db_user:
-        return (
-            "postgresql+psycopg://"
-            f"{db_user}:{db_password or ''}@{db_host}:{db_port or 5432}/{db_name}"
-        )
+        return URL.create(
+            "postgresql+psycopg",
+            username=db_user,
+            password=db_password,
+            host=db_host,
+            port=int(db_port) if db_port else 5432,
+            database=db_name,
+        ).render_as_string(hide_password=False)
 
     return "sqlite:///./sentinel_phase2.db"
 

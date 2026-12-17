@@ -57,6 +57,7 @@ nav:
   - Engineering:
       - Standards: 10-engineering-standards.md
       - Code Review: 11-code-review-checklist.md
+      - Deployment Runbook: 21-deployment.md
   - Planning:
       - Implementation Plan: 20-implementation-plan.md
       - Changelog: 30-changelog.md

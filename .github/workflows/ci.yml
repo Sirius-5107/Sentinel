@@ -15,6 +15,20 @@ jobs:
     name: Lint · Type-check · Test · Docs
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: sentinel
+          POSTGRES_PASSWORD: sentinel
+          POSTGRES_DB: sentinel
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U sentinel -d sentinel"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
 
     steps:
       - name: Checkout
@@ -55,7 +69,29 @@ jobs:
         run: uv run --frozen pyright
 
       - name: Pytest
+        env:
+          SENTINEL_DB_URL: postgresql+psycopg://sentinel:sentinel@localhost:5432/sentinel
         run: uv run --frozen pytest
 
       - name: Build MkDocs
         run: uv run --frozen mkdocs build --strict
+
+  container-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SENTINEL_DB_PASSWORD: smoke-db-fixture
+      SENTINEL_API_KEY: smoke-api-fixture
+      SENTINEL_HTTP_PORT: "18000"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the isolated stack and check authenticated reads
+        run: |
+          docker compose -f infrastructure/compose/stack.yml up --build --wait --wait-timeout 90
+          curl --fail --silent http://127.0.0.1:18000/readyz
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:18000/api/v1/events)" = 401
+          curl --fail --silent -H "X-API-Key: $SENTINEL_API_KEY" http://127.0.0.1:18000/api/v1/events
+          docker compose -f infrastructure/compose/stack.yml run --rm --no-deps publisher sentinel publish --help
+      - name: Remove smoke containers
+        if: always()
+        run: docker compose -f infrastructure/compose/stack.yml down --volumes

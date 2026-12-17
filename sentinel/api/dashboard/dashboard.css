@@ -1,0 +1,67 @@
+:root {
+  color-scheme: light;
+  --canvas: #f4f5ef;
+  --paper: #fffefa;
+  --ink: #202c27;
+  --muted: #57665d;
+  --line: #d8dfd6;
+  --accent: #236a51;
+  font-family: "Inter", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--canvas); color: var(--ink); }
+a { color: var(--accent); text-underline-offset: 0.18em; }
+button, select { font: inherit; }
+button, select, summary { cursor: pointer; }
+:focus-visible { outline: 2px solid #247c5d; outline-offset: 3px; }
+.shell { width: min(1420px, calc(100% - 80px)); margin: auto; }
+.masthead { color: #f8fbf7; background: #192d26; }
+.masthead-inner { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 62px; }
+.brand { display: flex; align-items: center; gap: 11px; font-size: 18px; font-weight: 700; letter-spacing: -0.025em; }
+.brand-mark { width: 17px; height: 17px; border: 2px solid #a2d9bb; border-radius: 4px; transform: rotate(45deg); }
+nav { display: flex; gap: 26px; align-items: center; }
+nav a { color: #d0e4d8; font-size: 13px; text-decoration: none; }
+nav a[aria-current] { color: white; text-decoration: underline; text-underline-offset: 7px; }
+main { padding: 40px 0 56px; }
+.page-header, .panel-heading { display: flex; align-items: start; justify-content: space-between; gap: 18px; }
+.page-header { align-items: center; margin-bottom: 24px; }
+h1 { font-family: "Instrument Serif", Georgia, serif; font-size: clamp(34px, 5vw, 60px); letter-spacing: -0.055em; font-weight: 400; line-height: 1.05; margin: 0 0 9px; }
+h2 { font-size: 19px; font-weight: 650; margin: 0; letter-spacing: -0.025em; }
+p { margin: 6px 0 0; color: var(--muted); font-size: 14px; line-height: 1.5; }
+button, select { background: var(--paper); border: 1px solid var(--line); color: var(--ink); border-radius: 6px; min-height: 39px; padding: 8px 12px; }
+button:hover, select:hover { border-color: var(--accent); }
+button:disabled { opacity: 0.6; cursor: progress; }
+.toolbar, .metrics { display: grid; gap: 12px; }
+.toolbar { grid-template-columns: repeat(2, minmax(0, 220px)); margin-bottom: 18px; }
+label { display: grid; gap: 5px; font-size: 12px; font-weight: 650; color: var(--muted); }
+select { width: 100%; font-size: 14px; }
+.metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0 0 18px; }
+.metrics > div, .panel { border: 1px solid var(--line); border-radius: 10px; background: var(--paper); min-width: 0; }
+.metrics > div { padding: 15px 17px 13px; }
+dt { color: var(--muted); font-size: 12px; }
+dd { color: var(--accent); margin: 5px 0 0; font-size: 29px; font-variant-numeric: tabular-nums; font-weight: 650; }
+.chart-grid { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 6fr); gap: 16px; margin-bottom: 16px; }
+.chart-grid.bottom { grid-template-columns: minmax(0, 6fr) minmax(0, 4fr); }
+.panel { padding: 19px 19px 16px; }
+.chart { height: 285px; margin-top: 8px; }
+.chart > .empty { padding: 30px 0; }
+.error { border: 1px solid #cb9b8e; background: #fff3ed; color: #7b3122; padding: 12px; border-radius: 6px; }
+#clear-selection { min-height: 32px; font-size: 12px; white-space: nowrap; }
+#event-list { max-height: 285px; overflow-y: auto; margin-top: 9px; padding-right: 7px; scrollbar-color: #b4c5b8 transparent; }
+details { padding: 11px 0; border-top: 1px solid var(--line); }
+summary { color: var(--ink); font-size: 14px; font-weight: 650; line-height: 1.45; }
+.event-meta { display: block; color: var(--muted); font-size: 11px; font-weight: 400; margin-top: 3px; }
+.event-summary { font-size: 13px; }
+.sources { margin: 8px 0 4px; padding-left: 20px; font-size: 13px; line-height: 1.6; }
+@media (max-width: 960px) {
+  .shell { width: calc(100% - 40px); }
+  .chart-grid, .chart-grid.bottom { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 540px) {
+  .shell { width: calc(100% - 26px); }
+  main { padding-top: 26px; }
+  .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .panel { padding: 15px 12px; }
+  nav { gap: 14px; }
+}

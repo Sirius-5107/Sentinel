@@ -130,6 +130,143 @@ uv run pytest tests/integration/test_postgres_persistence.py -q
 uv run mkdocs build --strict
 ```
 
+### Run a local daily brief
+
+```bash
+uv run sentinel brief --sources configs/brief-demo.yaml --date 2026-11-18 --output brief.md
+```
+
+This generates a draft Markdown brief from the Federal Reserve's monetary policy
+RSS feed. The date filters items by their UTC publication date, or their UTC
+collection date when no publication date is available. RSS feeds only expose
+their retained entries, so an older date may produce an empty brief.
+
+The command requires no database. To enable model synthesis, set
+`OPENAI_API_KEY` in the environment or `.env` and add `--model gpt-4o`.
+Without a model, the brief links the source coverage and leaves market
+implications unassessed.
+
+### Build and search the knowledge base
+
+With the PostgreSQL + pgvector development database running and
+`SENTINEL_DB_URL` configured, run:
+
+```bash
+uv run alembic upgrade head
+uv run sentinel knowledge ingest --sources configs/brief-demo.yaml --date 2026-11-18
+uv run sentinel knowledge search "monetary policy OR minutes"
+uv run sentinel knowledge search "Federal Open Market Committee" --entities
+```
+
+Ingestion stores source articles, events, and typed entity links independently of
+the brief. Replaying the same article group reuses its event. New or regrouped
+evidence can produce a separate historical event. Theme links use themes already
+seeded via `ThemeRepository`. Search returns JSON with the original article URLs.
+
+For semantic search, set `OPENAI_API_KEY` and run:
+
+```bash
+uv run sentinel knowledge index --limit 100
+uv run sentinel knowledge semantic "central bank rate decisions"
+```
+
+Repeat indexing until `indexed` is zero to catch up a backlog. Indexing sends
+event titles and summaries to the configured embedding model. Semantic search
+sends the query to that same model. Changed events are excluded from semantic
+results until they are reindexed. Use the same `--model` for indexing and search.
+
+### Generate research reports
+
+Once the knowledge base contains relevant events, generate Markdown locally.
+Reports go to standard output unless you supply `--output`.
+
+```bash
+uv run sentinel research dossier NASDAQ:NVDA --days 90 --output nvidia.md
+uv run sentinel research theme "Interest Rates"
+uv run sentinel research sector technology
+uv run sentinel research outlook weekly --as-of 2026-11-23 --output weekly.md
+uv run sentinel research outlook monthly
+```
+
+Companies accept an exact name, stored ticker, or entity ID. Themes accept an
+exact stored name or ID. Subject reports include the `--as-of` UTC date.
+Outlooks use the last completed calendar week or month before the period
+containing that date, with weeks beginning Monday. The date defaults to today
+in UTC. Use `--limit` to control how many recent events are included.
+
+Reports include source URLs and evidence excerpts, show gaps in coverage,
+and separate stored assessments from questions for follow-up. They use the
+current database to reconstruct past coverage dates.
+
+### Publish to Notion
+
+Set `NOTION_API_KEY` and `NOTION_PARENT_PAGE_ID` in the environment or
+`.env`. Share the parent page with the Notion integration and grant it
+permission to read and insert content. To send a reviewed Markdown report:
+
+```bash
+uv run sentinel publish enqueue "Weekly outlook through 2026-11-22" weekly.md
+uv run sentinel publish run --once
+uv run sentinel publish status
+```
+
+Run `uv run sentinel publish run --scheduled` on an always-running host to
+generate and deliver the latest due reports. The worker starts the weekly
+outlook Monday at 07:00 UTC and starts the daily brief at 07:25 UTC with a
+07:30 delivery target. The brief covers the previous UTC day. The weekly
+outlook uses the existing knowledge database, which needs regular ingestion.
+After downtime the worker catches up the latest slot of each type.
+
+Keep the same SQLite queue on a persistent disk. The worker keeps the first
+queued version of each report key and checks the configured Notion parent
+for that key's page title before creating a page. Avoid renaming pages with
+unconfirmed deliveries. Use `publish retry KEY` after correcting a definite
+failure, or `publish recheck KEY` to look for an unconfirmed page again.
+
+### Read Sentinel data over HTTP
+
+Set `SENTINEL_API_KEY` to a private key in the environment or `.env`. Use
+the same database as your Sentinel CLI. Run migrations before starting the
+read-only API on loopback:
+
+```bash
+uv run alembic upgrade head
+uv run uvicorn sentinel.api.app:app --host 127.0.0.1 --port 8000
+```
+
+Send the key in the `X-API-Key` request header. Every data route below uses
+`GET` under `/api/v1`.
+
+| Route | Returns |
+|---|---|
+| `/articles` and `/articles/{article_id}` | Article metadata and individual article text |
+| `/events` and `/events/{event_id}` | Market events with links to supporting articles |
+| `/briefs` and `/briefs/{brief_id}` | Persisted brief metadata and individual briefs with sections and event IDs |
+| `/entities/{kind}` and `/entities/{kind}/{entity_id}` | Companies, people, organizations or themes. Use `company`, `person`, `organization` or `theme` for `kind`. |
+| `/search?q=earnings` | Ranked event matches with supporting article links |
+
+Collection routes take `limit` (1–100, default 20) and a nonnegative
+`offset` (default 0). Search takes `limit` and requires a migrated
+PostgreSQL database with full-text search. The other read routes also
+support SQLite.
+
+The briefs routes read records saved through `DailyBriefRepository`.
+Generating Markdown with the CLI or publishing it with the Notion worker
+does not add those records.
+
+Open [Swagger UI](http://127.0.0.1:8000/docs) and enter any username with
+your Sentinel API key as the Basic Auth password. In Swagger, use
+**Authorize** to set `X-API-Key` for data requests. Clients can also fetch
+`GET /openapi.json` directly with the `X-API-Key` header.
+
+### View the market dashboard
+
+With the API running, open [Sentinel Dashboard](http://127.0.0.1:8000/dashboard)
+and enter any username with your Sentinel API key as the password. The
+dashboard uses the latest 100 stored market events, with dates in UTC.
+Filter by region or sector. Select a regional bar, heatmap cell, or timeline
+bar to see the contributing events and open their source articles.
+
 ### Local PostgreSQL development database
 
 The repository includes a minimal local PostgreSQL + pgvector stack for Phase 2 validation:
@@ -191,13 +328,13 @@ Key documents:
 | 1 | Core domain models | Complete |
 | 2 | Data layer and collection | Complete |
 | 3 | Processing pipeline | Complete |
-| 4 | Intelligence synthesis | Planned |
-| 5 | Knowledge base | Planned |
-| 6 | Research engine | Planned |
-| 7 | Publishing | Planned |
-| 8 | API | Planned |
-| 9 | Dashboard | Planned |
-| 10 | Production hardening | Planned |
+| 4 | Intelligence synthesis | Complete |
+| 5 | Knowledge base | Complete |
+| 6 | Research engine | Local generation implemented |
+| 7 | Publishing | Implemented locally. Live delivery pending configuration. |
+| 8 | API | Complete, verified locally on PostgreSQL |
+| 9 | Dashboard | Complete, verified locally |
+| 10 | Production hardening | [Deployment assets ready for staging validation](docs/21-deployment.md) |
 
 See [Implementation Plan](docs/20-implementation-plan.md) for full details.
 

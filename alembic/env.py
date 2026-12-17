@@ -5,7 +5,7 @@ from __future__ import annotations
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import engine_from_config, pool
+from sqlalchemy import Connection, engine_from_config, pool
 
 from sentinel.db.models import Base
 from sentinel.db.session import get_database_url
@@ -16,7 +16,7 @@ if config.config_file_name is not None:
 
 configured_url = config.get_main_option("sqlalchemy.url")
 if configured_url is None or configured_url == "sqlite:///./alembic_phase2.db":
-    config.set_main_option("sqlalchemy.url", get_database_url())
+    config.set_main_option("sqlalchemy.url", get_database_url().replace("%", "%%"))
 
 target_metadata = Base.metadata
 
@@ -35,8 +35,18 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
+def _run_on_connection(connection: Connection) -> None:
+    context.configure(connection=connection, target_metadata=target_metadata)
+    with context.begin_transaction():
+        context.run_migrations()
+
+
 def run_migrations_online() -> None:
-    """Run migrations in 'online' mode."""
+    """Run migrations on a supplied connection or the configured database."""
+    connection = config.attributes.get("connection")
+    if isinstance(connection, Connection):
+        _run_on_connection(connection)
+        return
     connectable = engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
@@ -44,9 +54,7 @@ def run_migrations_online() -> None:
     )
 
     with connectable.connect() as connection:
-        context.configure(connection=connection, target_metadata=target_metadata)
-        with context.begin_transaction():
-            context.run_migrations()
+        _run_on_connection(connection)
 
 
 if context.is_offline_mode():

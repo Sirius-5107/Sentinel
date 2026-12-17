@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Market Intelligence | Sentinel</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./dashboard/dashboard.css">
+  <script defer src="./dashboard/plotly.js"></script>
+  <script defer src="./dashboard/dashboard.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="shell masthead-inner">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"></span> Sentinel</div>
+      <nav aria-label="Primary">
+        <a href="./dashboard" aria-current="page">Overview</a>
+        <a href="./docs">API docs <span aria-hidden="true">↗</span></a>
+      </nav>
+    </div>
+  </header>
+  <main class="shell">
+    <div class="page-header">
+      <div>
+        <h1>Market intelligence</h1>
+        <p id="coverage" role="status">Loading market events…</p>
+      </div>
+      <button id="refresh" type="button">Refresh</button>
+    </div>
+    <p id="error" class="error" role="alert" hidden></p>
+    <noscript><p class="error">Enable JavaScript to view the market dashboard.</p></noscript>
+
+    <div id="workspace" hidden>
+      <div class="toolbar" aria-label="Market overview filters">
+        <label>Region <select id="region"><option value="">All regions</option></select></label>
+        <label>Sector <select id="sector"><option value="">All sectors</option></select></label>
+      </div>
+      <dl class="metrics">
+        <div><dt>Market events</dt><dd id="event-count">0</dd></div>
+        <div><dt>High and critical severity</dt><dd id="severity-count">0</dd></div>
+        <div><dt>Sectors covered</dt><dd id="sector-count">0</dd></div>
+        <div><dt>Source articles</dt><dd id="source-count">0</dd></div>
+      </dl>
+
+      <div class="chart-grid">
+        <section class="panel" aria-labelledby="regional-title">
+          <h2 id="regional-title">Regional activity</h2>
+          <p>Events by region</p>
+          <div id="regional-chart" class="chart" aria-label="Regional activity chart"></div>
+        </section>
+        <section class="panel" aria-labelledby="heatmap-title">
+          <h2 id="heatmap-title">Sector heatmap</h2>
+          <p>Event counts by sector and sentiment</p>
+          <div id="sector-chart" class="chart" aria-label="Sector sentiment heatmap"></div>
+        </section>
+      </div>
+      <div class="chart-grid bottom">
+        <section class="panel" aria-labelledby="timeline-title">
+          <h2 id="timeline-title">Signal timeline</h2>
+          <p>Events per UTC date, colored by severity</p>
+          <div id="timeline-chart" class="chart" aria-label="Signal timeline chart"></div>
+        </section>
+        <section id="evidence" class="panel" aria-labelledby="evidence-title">
+          <div class="panel-heading">
+            <div>
+              <h2 id="evidence-title">Event evidence</h2>
+              <p id="evidence-count" role="status"></p>
+            </div>
+            <button id="clear-selection" type="button" hidden>Clear selection</button>
+          </div>
+          <div id="event-list"></div>
+        </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>
