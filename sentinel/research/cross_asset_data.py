@@ -27,6 +27,7 @@ from sentinel.research.cross_asset import (
     DataSeries,
     Event,
     Family,
+    ScheduledRelease,
     Series,
     Snapshot,
     Unit,
@@ -178,6 +179,8 @@ def update(
     *,
     series: dict[Series, DataSeries] | None = None,
     events: dict[Family, list[Event]] | None = None,
+    scheduled: dict[Family, list[ScheduledRelease]] | None = None,
+    merge: bool = False,
 ) -> str:
     """Replace supplied series/catalogues in one transaction and keep old revisions addressable."""
     target = path()
@@ -188,10 +191,20 @@ def update(
         current_id, snapshot = _read(connection, None)
         for key, data in (series or {}).items():
             prior = snapshot.series.get(key)
+            if merge and prior:
+                data = data.model_copy(
+                    update={"values": prior.values | data.values, "times": prior.times | data.times}
+                )
             if prior and prior.model_copy(update={"retrieved_at": data.retrieved_at}) == data:
                 continue
             snapshot.series[key] = data
-        snapshot.events.update(events or {})
+        for family, records in (events or {}).items():
+            if merge:
+                latest = {row.source_url: row for row in snapshot.events.get(family, [])}
+                latest.update({row.source_url: row for row in records})
+                records = sorted(latest.values(), key=lambda row: row.released_at)
+            snapshot.events[family] = records
+        snapshot.scheduled.update(scheduled or {})
         payload = json.dumps(
             snapshot.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
         )
@@ -205,7 +218,7 @@ def update(
 
 
 def _treasury_year(
-    client: httpx.Client, year: int
+    client: httpx.Client, year: int, *, through: date | None = None
 ) -> dict[date, tuple[float | None, float | None]]:
     response = client.get(
         TREASURY, params={"data": "daily_treasury_yield_curve", "field_tdr_date_value": year}
@@ -225,11 +238,32 @@ def _treasury_year(
         if day.year != year or day in rows:
             raise ValueError(f"Unexpected Treasury observation date {day}.")
         rows[day] = (float(first) if first else None, float(last) if last else None)
-    if len(rows) < 235 or any(
+    if through is not None:
+        rows = {day: pair for day, pair in rows.items() if day <= through}
+    minimum = 235 if through is None else max(1, (through.timetuple().tm_yday - 10) * 3 // 5)
+    if len(rows) < minimum or any(
         not isfinite(value) for pair in rows.values() for value in pair if value is not None
     ):
         raise ValueError(f"Incomplete or invalid Treasury calendar for {year}.")
     return rows
+
+
+def treasury_series(
+    quotes: dict[date, tuple[float | None, float | None]], retrieved_at: datetime
+) -> dict[Series, DataSeries]:
+    """Build both Treasury tenors and their spread from matched daily quotes."""
+    return {
+        key: DataSeries(
+            source="US Treasury, Daily Treasury Par Yield Curve Rates",
+            source_url=TREASURY,
+            retrieved_at=retrieved_at,
+            display_inputs=True,
+            values={
+                day: pair[index] if index < 2 else _spread(pair) for day, pair in quotes.items()
+            },
+        )
+        for index, key in enumerate((Series.US2Y, Series.US10Y, Series.CURVE))
+    }
 
 
 def _brent(client: httpx.Client) -> DataSeries:
@@ -271,18 +305,7 @@ def fetch_public(group: str) -> dict[Series, DataSeries]:
                 with ThreadPoolExecutor(max_workers=5) as pool:
                     years = list(pool.map(lambda year: _treasury_year(client, year), YEARS))
                 quotes = {day: pair for year in years for day, pair in year.items()}
-                for index, key in enumerate((Series.US2Y, Series.US10Y, Series.CURVE)):
-                    values = {
-                        day: pair[index] if index < 2 else _spread(pair)
-                        for day, pair in quotes.items()
-                    }
-                    result[key] = DataSeries(
-                        source="US Treasury, Daily Treasury Par Yield Curve Rates",
-                        source_url=TREASURY,
-                        retrieved_at=datetime.now(UTC),
-                        display_inputs=True,
-                        values=values,
-                    )
+                result.update(treasury_series(quotes, datetime.now(UTC)))
             if group in {"all", "brent"}:
                 result[Series.BRENT] = _brent(client)
             if group in {"all", "fx"}:

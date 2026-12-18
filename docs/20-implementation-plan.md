@@ -460,6 +460,10 @@ responses, and 25 ms of simulated latency per HTTP call, p99 from collection
 through receipt was 330.2 ms with no failures. Production latency and the
 30-day acceptance window require an always-on deployment with live inputs.
 
+The local US market refresh extends the research catalogue beyond 2025.
+Windows scheduling, source-status reporting, and the brief's linked Treasury
+measurements can be validated independently of the always-on deployment.
+
 ### Dependencies
 All previous phases complete.
 

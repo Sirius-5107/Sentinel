@@ -199,11 +199,21 @@ class DataSeries(BaseModel):
     times: dict[date, time] = Field(default_factory=dict)
 
 
+class ScheduledRelease(BaseModel):
+    """An announced date, kept outside the published event study."""
+
+    day: date
+    title: str
+    source_url: str
+    scheduled_at: datetime | None = None
+
+
 class Snapshot(BaseModel):
     """One immutable revision of the cross-asset research data."""
 
     series: dict[Series, DataSeries] = Field(default_factory=dict)
     events: dict[Family, list[Event]] = Field(default_factory=dict)
+    scheduled: dict[Family, list[ScheduledRelease]] = Field(default_factory=dict)
 
 
 class Measure(BaseModel):

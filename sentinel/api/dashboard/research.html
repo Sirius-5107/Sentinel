@@ -27,11 +27,18 @@
     <form id="study-filters" class="quant-controls">
       <label>Market view<select name="view"><option value="rates">US rates</option><option value="india">India spillover</option><option value="ai">AI infrastructure</option><option value="credit">Credit stress</option></select></label>
       <label>Event family<select name="family"><option value="fomc">FOMC decisions</option><option value="cpi">US CPI</option><option value="rbi">RBI decisions</option><option value="earnings">NVIDIA results</option><option value="filings">BDC disclosures</option></select></label>
-      <label>Release year<select name="year"><option value="">All years</option><option>2021</option><option>2022</option><option>2023</option><option>2024</option><option>2025</option></select></label>
+      <label>Release year<select name="year"><option value="">All years</option></select></label>
       <label>Post-release window<select name="observations"><option value="1">First observation</option><option value="5">Fifth observation</option></select></label>
     </form>
     <p id="study-status" class="quant-status" role="status">Loading market observations…</p>
     <p id="study-error" class="error" role="alert" hidden></p>
+    <details class="panel quant-method" id="market-refresh">
+      <summary>Upcoming releases and data status</summary>
+      <div class="research-layout">
+        <section><h2>Upcoming releases</h2><ul id="upcoming-releases"><li>Loading schedule…</li></ul></section>
+        <section><h2>Data sources</h2><ul id="refresh-sources"><li>Loading source status…</li></ul></section>
+      </div>
+    </details>
     <noscript><p class="error">Enable JavaScript to use the research dashboard.</p></noscript>
     <div id="study-results" hidden>
       <div class="research-cards" id="study-cards" aria-label="Series coverage"></div>

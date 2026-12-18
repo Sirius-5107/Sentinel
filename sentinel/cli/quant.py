@@ -14,6 +14,7 @@ import typer
 
 from sentinel.research import cross_asset as cross
 from sentinel.research import cross_asset_data as cross_data
+from sentinel.research import refresh as market_refresh
 from sentinel.research.fomc import prices, twelve_data
 from sentinel.research.fomc.study import Dataset, Horizon, Ticker, as_csv, calculate
 
@@ -132,6 +133,16 @@ def backfill_markets(feed: Annotated[PublicFeed, typer.Option()] = PublicFeed.AL
 
 
 @app.command()
+def refresh() -> None:
+    """Refresh the official US release calendar and Treasury observations."""
+    outcomes = _run(market_refresh.refresh)
+    for source, state in outcomes.items():
+        typer.echo(f"{source}: {state.error or 'updated'}")
+    if any(outcome.error for outcome in outcomes.values()):
+        raise typer.Exit(1)
+
+
+@app.command()
 def import_series(
     series: cross.Series,
     file: Annotated[Path, typer.Argument(exists=True, dir_okay=False)],
@@ -166,7 +177,7 @@ def import_releases(
 def cross_study(
     view: Annotated[cross.View, typer.Option()] = cross.View.RATES,
     family: Annotated[cross.Family, typer.Option()] = cross.Family.FOMC,
-    year: Annotated[int | None, typer.Option(min=2021, max=2025)] = None,
+    year: Annotated[int | None, typer.Option(min=2021, max=9999)] = None,
     observations: Annotated[int, typer.Option()] = 1,
     snapshot_id: Annotated[str | None, typer.Option()] = None,
     csv: Annotated[bool, typer.Option()] = False,

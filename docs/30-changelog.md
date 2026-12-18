@@ -4,6 +4,13 @@ All significant changes to Sentinel are recorded here. This file follows [Keep a
 
 ---
 
+## Unreleased
+
+- Added a local US market refresh for FOMC, CPI, and Treasury data from 2026 onward.
+- Added the upcoming release calendar, data freshness, and source errors to the research dashboard.
+- Added a Windows refresh task and local brief cutoff labels.
+- Historical cross-asset studies retain reproducible snapshot links and CSV export.
+
 ## [0.1.0] — 2026-08-07
 
 ### Summary

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 import os
 from pathlib import Path
 import sqlite3
@@ -213,8 +213,6 @@ def _market_reactions(coverage_date: date) -> list[tuple[str, cross.Family, cros
     except (OSError, sqlite3.Error, ValueError) as exc:
         logger.warning("Cross-asset evidence could not be loaded ({})", type(exc).__name__)
         return []
-    if cross.Series.US2Y not in snapshot.series:
-        return []
     return [
         (snapshot_id, family, row)
         for family in (cross.Family.FOMC, cross.Family.CPI)
@@ -222,7 +220,6 @@ def _market_reactions(coverage_date: date) -> list[tuple[str, cross.Family, cros
             snapshot_id, snapshot, cross.View.RATES, family, year=coverage_date.year
         ).rows
         if row.event.released_at.date() == coverage_date
-        and any(move.change is not None and move.endpoint == coverage_date for move in row.measures)
     ]
 
 
@@ -285,4 +282,5 @@ async def build_brief(
         working_feeds=sum(not item.failed for item in coverage),
         model_failed=model_failed,
         market_reactions=_market_reactions(coverage_date),
+        generated_at=datetime.now(UTC),
     )

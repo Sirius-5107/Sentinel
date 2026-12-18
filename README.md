@@ -343,6 +343,12 @@ rates, India spillover, AI infrastructure, and credit. Historical US Treasury,
 Brent, New York USD/INR, and high-yield market distress data are available through a backfill.
 The same command loads the curated Ares Capital 2025 filing observations.
 
+Run `uv run sentinel quant refresh` to add verified FOMC and CPI releases
+from 2026 onward, upcoming dates, and US Treasury observations. The research
+dashboard shows available years and the latest status from each source.
+The December 2026 CPI seed lets you study verified releases when the BLS site
+is unavailable. A seed does not clear a failed refresh status.
+
 ```powershell
 uv run sentinel quant backfill-markets
 uv run sentinel quant cross-study --view india --family fomc --year 2025 --csv
@@ -392,6 +398,14 @@ Official datasets: [US Treasury](https://home.treasury.gov/treasury-daily-intere
 [Federal Reserve H.10 via FRED](https://fred.stlouisfed.org/series/DEXINUS/),
 [New York Fed market distress](https://www.newyorkfed.org/research/policy/cmdi),
 and [BLS CPI archives](https://www.bls.gov/bls/news-release/cpi.htm).
+
+On Windows, register the daily 12:30 p.m. India Standard Time refresh from the
+repository root. See the [deployment runbook](docs/21-deployment.md) for
+verification, missed runs, and brief generation.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File infrastructure/windows/market-refresh.ps1
+```
 
 ### Local PostgreSQL development database
 

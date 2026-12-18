@@ -174,11 +174,39 @@ async function refresh() {
   }
 }
 
-const initial = new URLSearchParams(location.search);
-for (const field of form.querySelectorAll("select")) {
-  if ([...field.options].some((option) => option.value === initial.get(field.name))) field.value = initial.get(field.name);
+async function start() {
+  const initial = new URLSearchParams(location.search);
+  const sourceNames = { treasury: "US Treasury", fomc: "Federal Reserve", "cpi-releases": "BLS releases", "cpi-schedule": "BLS calendar" };
+  try {
+    const response = await fetch("./research/status");
+    if (!response.ok) throw new Error("Source status is unavailable.");
+    const overview = await response.json();
+    form.elements.year.append(...overview.years.map((year) => new Option(year, year)));
+    const upcoming = overview.upcoming.slice(0, 5).map((row) => {
+      const line = element("li");
+      const when = row.scheduled_at ? ` · ${row.scheduled_at.slice(11, 16)} ET` : "";
+      line.append(`${row.day}${when} · `, sourceLink(row.source_url, row.title));
+      return line;
+    });
+    $("upcoming-releases").replaceChildren(...(upcoming.length ? upcoming : [element("li", "No upcoming dates in the local calendar.")]));
+    $("refresh-sources").replaceChildren(...Object.entries(sourceNames).map(([key, label]) => {
+      const source = overview.sources[key];
+      const date = overview.latest[key];
+      const recent = date ? ` · ${key === "cpi-schedule" ? "Scheduled through" : "Latest"} ${date}` : "";
+      const success = source?.succeeded_at ? ` · Checked ${new Date(source.succeeded_at).toISOString().slice(0, 16).replace("T", " ")} UTC` : "";
+      return element("li", `${label}${recent}${success} · ${source?.error || (source ? "OK" : "No live refresh recorded")}`);
+    }));
+    if (Object.values(overview.sources).some((source) => source.error)) $("market-refresh").open = true;
+  } catch {
+    $("upcoming-releases").replaceChildren(element("li", "Calendar unavailable."));
+    $("refresh-sources").replaceChildren(element("li", "Source status unavailable."));
+  }
+  for (const field of form.querySelectorAll("select")) {
+    if ([...field.options].some((option) => option.value === initial.get(field.name))) field.value = initial.get(field.name);
+  }
+  if (!initial.has("family")) form.elements.family.value = defaults[form.elements.view.value];
+  refresh();
 }
-if (!initial.has("family")) form.elements.family.value = defaults[form.elements.view.value];
 form.addEventListener("submit", (event) => event.preventDefault());
 form.addEventListener("change", (event) => {
   if (event.target.name === "view") form.elements.family.value = defaults[event.target.value];
@@ -189,4 +217,4 @@ eventSelect.addEventListener("change", inspect);
 $("study-open-evidence").addEventListener("click", openEvidence);
 sheet.addEventListener("close", () => $("study-evidence-slot").append($("study-evidence")));
 mobile.addEventListener("change", () => { if (!mobile.matches && sheet.open) sheet.close(); });
-refresh();
+start();

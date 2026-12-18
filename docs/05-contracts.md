@@ -1196,3 +1196,12 @@ Implement `sentinel_core/types/` and `sentinel_core/enums/` first. These have ze
 | 5b | `Task` | `PipelineRun` |
 | 6a | `DailyReport` | `PipelineRun`, `ReportType`, `ReportStatus` |
 | 6b | `ReportSection` | `DailyReport`, `Theme`, `MarketEvent`, `Article` |
+## Cross-asset refresh API
+
+Authenticated `GET /api/v1/quant/cross-asset/status` returns available study
+years, upcoming dated releases, latest observation or coverage dates, and the
+most recent attempt, success, and error for each source. A scheduled date is
+separate from a published event and never enters an event-study calculation.
+The study JSON and CSV accept a year from the historical range or a newer
+catalogue year. `snapshot_id` pins the study data. Source status is current,
+independent of the selected snapshot.

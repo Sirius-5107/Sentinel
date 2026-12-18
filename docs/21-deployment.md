@@ -6,6 +6,32 @@ PostgreSQL is reachable only on the Compose network. Use a TLS reverse proxy
 or private tunnel for remote access. Keep the publisher at one replica with
 its queue on a persistent local volume.
 
+## Local market refresh on Windows
+
+From the repository root, run `uv sync`, then register the task.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File infrastructure/windows/market-refresh.ps1
+Get-ScheduledTaskInfo -TaskName 'Sentinel Market Refresh'
+```
+
+The task runs as the current signed-in Windows account at 12:30 p.m. IST,
+25 minutes before the daily publication slot. It catches up after a missed
+start when the account is signed in. The task refreshes local research data and
+requires no Notion credentials. The latest run log is
+`.sentinel/market-refresh.log`. Run `uv run sentinel quant refresh` for an
+immediate refresh. A nonzero exit means at least one source failed. Other
+successful sources still advance and previously saved data remain available.
+
+Verify the year and upcoming release panel at `/dashboard/research`. Compare
+source errors and last successful checks before using a recent observation.
+If a feed is unavailable, its verified local data remain usable with the
+dates shown on the dashboard. To generate a local edition, run
+`uv run sentinel brief --date YYYY-MM-DD --output .sentinel/daily-brief.md`.
+Use a UTC coverage date. A draft built before that UTC day ends shows its
+generation cutoff. The configured model falls back to evidence-only output
+if analysis is unavailable or fails validation.
+
 ## Start and verify
 
 Store environment values outside Git. Set a unique `SENTINEL_DB_PASSWORD`

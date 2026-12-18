@@ -119,6 +119,13 @@ Data routes require the configured `X-API-Key`. The OpenAPI schema and Swagger
 UI also require authentication. Browser access to the documentation accepts the
 same key as the HTTP Basic password.
 
+The cross-asset research API and local brief share a SQLite snapshot store.
+The refresh CLI validates official FOMC and CPI releases, stores announced
+dates separately, and imports both Treasury tenors together. The dashboard
+reads immutable snapshots and a separate latest-status record per source.
+The brief uses confirmed releases on its UTC coverage date and links
+same-day Treasury observations to a pinned study.
+
 ---
 
 ## 6. CI/CD Architecture

@@ -18,4 +18,5 @@ Sentinel continuously monitors global markets, extracts the highest-signal devel
 | [Engineering Standards](10-engineering-standards.md) | Code style, conventions, and policies |
 | [Code Review Checklist](11-code-review-checklist.md) | Reviewer guide |
 | [Implementation Plan](20-implementation-plan.md) | Phased delivery roadmap |
+| [Deployment Runbook](21-deployment.md) | Local refresh, deployment, and recovery |
 | [Changelog](30-changelog.md) | Version history and architectural decisions |

@@ -57,7 +57,13 @@ def brief(
 
     try:
         markdown = asyncio.run(
-            build_configured_brief(coverage_date, sources=sources, provider=provider, model=model)
+            build_configured_brief(
+                coverage_date,
+                sources=sources,
+                provider=provider,
+                model=model,
+                allow_model_fallback=True,
+            )
         )
         if output is None:
             typer.echo(markdown)

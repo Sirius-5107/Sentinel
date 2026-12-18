@@ -1,7 +1,7 @@
 """Render a daily brief from sourced events and optional model analysis."""
 
 from collections.abc import Mapping, Sequence
-from datetime import date
+from datetime import UTC, date, datetime
 from html import unescape
 import re
 from textwrap import shorten
@@ -130,6 +130,7 @@ def render_brief(
     working_feeds: int,
     model_failed: bool,
     market_reactions: Sequence[tuple[str, Family, Reaction]] = (),
+    generated_at: datetime | None = None,
 ) -> str:
     """Render the same Markdown for local review and scheduled delivery."""
     evidence = {event.id: [articles[item] for item in provenance[event.id]] for event in events}
@@ -161,6 +162,13 @@ def render_brief(
             included.append((event, name))
 
     lines = [f"# Sentinel Daily Brief — {coverage_date} UTC", ""]
+    if generated_at is not None and coverage_date == generated_at.astimezone(UTC).date():
+        lines.extend([f"**Coverage through generation time.** {generated_at:%H:%M} UTC.", ""])
+    has_measured_moves = any(
+        move.change is not None and move.endpoint == coverage_date
+        for _, _, row in market_reactions
+        for move in row.measures
+    )
     if model_failed:
         lines.extend(
             ["**Evidence-only brief.** Model analysis was unavailable or failed validation.", ""]
@@ -168,7 +176,7 @@ def render_brief(
     elif not any(event.id in analysis for event, _ in included):
         status = (
             "Measured market moves are included below."
-            if market_reactions
+            if has_measured_moves
             else "Market implications have not been assessed."
         )
         lines.extend([f"**Evidence-only brief.** {status}", ""])
@@ -233,8 +241,11 @@ def render_brief(
                     "snapshot_id": snapshot_id,
                 }
             )
+            summary = (
+                f"{changes}." if changes else "Same-day Treasury observations are unavailable."
+            )
             lines.append(
-                f"- **{_markdown(row.event.title)}.** {changes}. "
+                f"- **{_markdown(row.event.title)}.** {summary} "
                 f"[Original release]({source}) · [Open study](./dashboard/research?{query})"
             )
         lines.append("")

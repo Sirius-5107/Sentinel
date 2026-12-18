@@ -40,6 +40,7 @@ from sentinel.knowledge.search import KnowledgeSearch
 from sentinel.operations import record
 from sentinel.research import cross_asset as cross
 from sentinel.research import cross_asset_data as cross_data
+from sentinel.research import refresh as market_refresh
 from sentinel.research.fomc import prices
 from sentinel.research.fomc.study import Dataset, Horizon, Study, Ticker, as_csv, calculate
 
@@ -51,6 +52,7 @@ DocsCredentials = Annotated[HTTPBasicCredentials | None, Depends(_basic)]
 Limit = Annotated[int, Query(ge=1, le=100)]
 Offset = Annotated[int, Query(ge=0, le=2_147_483_647)]
 StudyYear = Annotated[int | None, Query(ge=2021, le=2025)]
+CrossAssetYear = Annotated[int | None, Query(ge=2021, le=9999)]
 SnapshotId = Annotated[str | None, Query(min_length=1, max_length=80)]
 SearchTerm = Annotated[
     str,
@@ -136,7 +138,7 @@ _router = APIRouter(prefix="/api/v1", dependencies=[Depends(_require_key)])
 def cross_asset_study(
     view: cross.View = cross.View.RATES,
     family: cross.Family = cross.Family.FOMC,
-    year: StudyYear = None,
+    year: CrossAssetYear = None,
     observations: int = 1,
     snapshot_id: SnapshotId = None,
 ) -> cross.Report:
@@ -156,7 +158,7 @@ def cross_asset_study(
 def cross_asset_csv(
     view: cross.View = cross.View.RATES,
     family: cross.Family = cross.Family.FOMC,
-    year: StudyYear = None,
+    year: CrossAssetYear = None,
     observations: int = 1,
     snapshot_id: SnapshotId = None,
 ) -> Response:
@@ -170,6 +172,15 @@ def cross_asset_csv(
             "Cache-Control": "no-store",
         },
     )
+
+
+@_router.get("/quant/cross-asset/status", tags=["Quantitative Research"])
+def cross_asset_status() -> market_refresh.Overview:
+    """Expose upcoming releases and the latest refresh outcome per data source."""
+    try:
+        return market_refresh.overview()
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        raise HTTPException(503, "Cross-asset storage is unavailable.") from exc
 
 
 @_router.get("/quant/fomc", tags=["Quantitative Research"])
@@ -417,6 +428,13 @@ def create_app(
     @application.get("/dashboard/research.js", include_in_schema=False)
     def dashboard_research_script() -> FileResponse:
         return FileResponse(_DASHBOARD / "research.js")
+
+    application.add_api_route(
+        "/dashboard/research/status",
+        cross_asset_status,
+        include_in_schema=False,
+        dependencies=[Depends(_browser_key)],
+    )
 
     application.add_api_route(
         "/dashboard/research/study",

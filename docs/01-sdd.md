@@ -156,6 +156,12 @@ All domain objects carry a UUID v4 primary key generated at construction time. T
 
 The pipeline runs on a configurable schedule (default: daily). Each run is recorded as a `PipelineRun` with child `Task` records for observability. The scheduler is implemented in `sentinel/scheduler`.
 
+The local market-data refresh runs separately through `sentinel quant refresh`.
+Windows Task Scheduler can run it before the daily publication slot. The brief
+and dashboard read the stored snapshot, so an unavailable provider can delay
+one source without interrupting the other sources or the brief.
+See the [deployment runbook](21-deployment.md#local-market-refresh-on-windows).
+
 ### 7.2 Configuration
 
 All configuration lives in `configs/`. Secrets are supplied exclusively via environment variables; they never appear in YAML files or source code.
