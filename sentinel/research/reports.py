@@ -77,7 +77,9 @@ def _excerpt(article: Article) -> str:
 
 
 def _distribution(values: Sequence[str]) -> str:
-    counts = Counter(label.replace("_", " ").title() for label in values)
+    counts = Counter(
+        "US" if label.lower() == "us" else label.replace("_", " ").title() for label in values
+    )
     return ", ".join(f"{name} ({count})" for name, count in counts.most_common())
 
 
@@ -96,8 +98,9 @@ def _analysis(kind: ResearchKind, hits: Sequence[EventHit], prior_count: int | N
         return f"Sector coverage by asset class · {asset_classes}. Compare implications by market."
     regions = _distribution([hit.event.region.value for hit in hits])
     return (
-        f"Reviewed {len(hits)} events in this period and {prior_count} in the prior period, "
-        f"using the same report limit. Current coverage by region · {regions}."
+        f"Reviewed {len(hits)} selected events in this period and "
+        f"{prior_count} in the prior period, using the same report limit. "
+        f"Current coverage by region · {regions}."
     )
 
 
@@ -146,7 +149,9 @@ def _render(
                 excerpt = _excerpt(article)
                 day = (article.published_at or article.fetched_at).date()
                 source = f"- [{_markdown(article.title)}]({url}) · {day}"
-                lines.append(f"{source} · {excerpt}" if excerpt else source)
+                if excerpt and excerpt.casefold() != _markdown(article.title).casefold():
+                    source += f" · {excerpt}"
+                lines.append(source)
 
     lines.extend(
         [

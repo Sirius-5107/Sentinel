@@ -9,6 +9,12 @@ from sentinel_core.enums import AssetClass, EventSeverity, MarketRegion, Sector,
 from sentinel_core.models import Article
 
 
+def prompt_evidence(article: Article) -> str:
+    """Return the text actually supplied to the model for this article."""
+    content = (article.content or "").strip().replace("\n", " ")[:1200]
+    return "\n".join(part for part in (article.title, article.summary, content) if part)
+
+
 def event_synthesis_prompt(
     articles: Sequence[Article], *, evidence_levels: Mapping[UUID, str] | None = None
 ) -> str:

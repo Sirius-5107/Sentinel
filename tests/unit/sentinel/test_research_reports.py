@@ -61,7 +61,7 @@ def test_research_cli_renders_scoped_evidence_and_closed_periods(tmp_path, monke
         "Company Dossier": "have coverage from multiple configured sources",
         "Theme Report": "Theme coverage by event region",
         "Sector Analysis": "Sector coverage by asset class",
-        "Weekly Outlook": "2 events in this period and 0 in the prior period",
+        "Weekly Outlook": "2 selected events in this period and 0 in the prior period",
     }
     for args, title, sees_other in commands:
         as_of = "2026-11-23" if title == "Weekly Outlook" else "2026-11-22"

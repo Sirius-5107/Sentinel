@@ -296,6 +296,103 @@ Open **Markets** to explore up to 100 stored market events, filter the timeline,
 and open the supporting articles for a selected event. Market context charts
 describe the events in this view.
 
+### Run the FOMC event study
+
+Open [Quant](http://127.0.0.1:8000/dashboard/quant?dataset=demo) to explore 40
+scheduled FOMC releases from 2021 through 2025 with fictional daily closes.
+Historical mode uses a locally imported snapshot. The CLI and authenticated
+`GET /api/v1/quant/fomc` and `/api/v1/quant/fomc.csv` routes share the same calculation.
+
+```powershell
+uv run sentinel quant fomc --demo --ticker QQQ --horizon full-5 --year 2024 --csv
+uv run sentinel quant import-prices .sentinel/adjusted.csv --source "Provider and usage reference" --local-use-permitted
+```
+
+The CSV input header is `ticker,session,adjusted_close`. Supply SPY, QQQ, SHY,
+and TLT, with one row per ticker and US trading date (`YYYY-MM-DD`) from
+2021-01-01 through 2025-12-31. Use regular-session USD closes adjusted for
+splits and cash distributions from one source. Missing endpoints exclude
+individual meetings. Pass `--show-closes` only if the source permits display
+and export of the input prices. Both the CLI and API accept a snapshot ID to
+reproduce an older calculation. Snapshots default to `.sentinel/quant.sqlite3`.
+
+Twelve Data backfill is opt-in. Use `TWELVE_DATA_API_KEY` from the free Basic
+tier after confirming that the terms cover local storage and dashboard and
+CSV use. Supply an independent reference CSV in the same format with adjacent
+closes bracketing at least one distribution for each ETF. The command checks
+full-session coverage and compares the adjusted and unadjusted feed with the
+reference before activating a snapshot. Use CSV import if any check fails.
+
+```powershell
+uv run sentinel quant fetch-prices --reference .sentinel/adjustment-check.csv --reference-source "Independent reference" --permission-reference "Provider terms or confirmation" --basic-confirmed --local-use-permitted
+```
+
+The [Fed meeting calendar](https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm)
+and individual policy statements supply the release times. Sessions use the
+pinned XNYS regular-hours calendar. The release-session return can include
+trading before the statement. Full-session windows start from the adjusted
+close immediately before the first regular session that opens after the
+release and include any overnight move. QQQ's comparison subtracts SPY's
+return in percentage points using identical sessions. All returns describe
+observed moves and may reflect other news in the same window.
+
+### Compare reactions across markets
+
+Open [Cross-Asset Research](http://127.0.0.1:8000/dashboard/research) for US
+rates, India spillover, AI infrastructure, and credit. Historical US Treasury,
+Brent, New York USD/INR, and high-yield market distress data are available through a backfill.
+The same command loads the curated Ares Capital 2025 filing observations.
+
+```powershell
+uv run sentinel quant backfill-markets
+uv run sentinel quant cross-study --view india --family fomc --year 2025 --csv
+uv run sentinel quant cross-study --view rates --family cpi --year 2025
+```
+
+The release catalogue includes the 40 scheduled FOMC decisions and 59 BLS CPI
+releases from 2021 through 2025, six 2025 RBI decisions timed to the scheduled
+policy broadcast, four 2025 NVIDIA results, and three 2025 Ares Capital releases.
+The snapshot store defaults to `.sentinel/cross-asset.sqlite3`. Changing a
+series creates a new revision. `--snapshot-id` or the matching query parameter
+pins a previous revision. API access uses `GET /api/v1/quant/cross-asset` and
+`/api/v1/quant/cross-asset.csv`. The displayed observation dates, changes,
+coverage, and exclusions come from the same calculation used by the CLI.
+
+Treasury changes are in basis points. The rate comparison uses the prior daily
+observation and first or fifth observation after release. Brent is dated oil
+context with the release date excluded. The New York USD/INR quote comes from
+the Fed's H.10 series and has a separate label from a Mumbai FBIL fixing. The
+credit view uses BDC publication dates. Its realized gains or losses are
+consolidated quarterly GAAP amounts and may include FX and tax effects.
+The New York Fed distress index uses weekly observations published monthly.
+Sentinel displays historical comparisons from the available vintage.
+
+For series without a permitted automatic source, import a licensed export with
+columns `date,value`, and optional `local_time` for a Nifty special session.
+Include one row per expected native observation with a blank value for a gap.
+Dates and values use the local session and the instrument's source units. The
+India equity series requires the INR Nifty 50 Total Return Index, and `usdinr`
+requires the FBIL fixing. NVDA, SOXX, QQQ, and BDC market inputs use regular USD
+closes adjusted for splits and cash distributions. High-yield spreads use
+percent units. Keep licensed files under `.sentinel/` and record the source
+and use permission. Input levels appear in exports only with `--show-inputs`.
+
+```powershell
+uv run sentinel quant import-series nifty50 .sentinel/nifty50.csv --source "Authorized index history" --source-url "https://example.com/data" --local-use-permitted
+uv run sentinel quant import-releases earnings .sentinel/releases.csv
+```
+
+Imported releases require `released_at,title,source_url` and support an
+optional `detail` column. Use ISO timestamps with UTC offsets and original
+HTTPS source URLs. The brief adds same-day measured Treasury moves for FOMC
+or CPI releases when those observations are present in the local snapshot.
+
+Official datasets: [US Treasury](https://home.treasury.gov/treasury-daily-interest-rate-xml-feed),
+[EIA Brent spot](https://www.eia.gov/dnav/pet/hist/rbrted.htm),
+[Federal Reserve H.10 via FRED](https://fred.stlouisfed.org/series/DEXINUS/),
+[New York Fed market distress](https://www.newyorkfed.org/research/policy/cmdi),
+and [BLS CPI archives](https://www.bls.gov/bls/news-release/cpi.htm).
+
 ### Local PostgreSQL development database
 
 The repository includes a minimal local PostgreSQL + pgvector stack for Phase 2 validation:

@@ -12,7 +12,7 @@ import uuid
 
 from pydantic import BaseModel, Field, field_validator
 
-from sentinel.intelligence.prompts.event_synthesis import event_synthesis_prompt
+from sentinel.intelligence.prompts.event_synthesis import event_synthesis_prompt, prompt_evidence
 from sentinel_core.enums import AssetClass, EventSeverity, MarketRegion, Sector, Sentiment
 from sentinel_core.exceptions.base import IntelligenceError
 from sentinel_core.interfaces.protocols import LLMProviderProtocol
@@ -184,15 +184,21 @@ class EventSynthesiser:
     @staticmethod
     def _same_event(left: Article, right: Article) -> bool:
         """Use conservative headline overlap within a bounded reporting window."""
+        left_time = left.published_at or left.fetched_at
+        right_time = right.published_at or right.fetched_at
+        if abs(left_time - right_time) > _EVENT_WINDOW:
+            return False
+        titles = [left.title.casefold(), right.title.casefold()]
+        same_bank = all(re.search(r"\b(?:ecb|european central bank)\b", title) for title in titles)
+        same_action = all(re.search(r"\b(?:raises?|hikes?)\b", title) for title in titles)
+        rates = [set(re.findall(r"\b\d+(?:\.\d+)?\s*%", title)) for title in titles]
+        if same_bank and same_action and rates[0] & rates[1]:
+            return left_time.date() == right_time.date()
         if (left.asset_class, left.region, left.sector) != (
             right.asset_class,
             right.region,
             right.sector,
         ):
-            return False
-        left_time = left.published_at or left.fetched_at
-        right_time = right.published_at or right.fetched_at
-        if abs(left_time - right_time) > _EVENT_WINDOW:
             return False
         left_words = set(re.findall(r"[a-z0-9]+", left.title.casefold())) - _TITLE_STOP_WORDS
         right_words = set(re.findall(r"[a-z0-9]+", right.title.casefold())) - _TITLE_STOP_WORDS
@@ -255,6 +261,18 @@ class EventSynthesiser:
                 if article.id in valid.source_article_ids
             }:
                 raise IntelligenceError("Model event date is outside its cited coverage.")
+            if evidence_levels is not None and valid.analysis is not None:
+                evidence = " ".join(
+                    prompt_evidence(article)
+                    for article in group
+                    if article.id in valid.source_article_ids
+                )
+                valid.analysis.affected_companies = [
+                    name
+                    for name in valid.analysis.affected_companies
+                    if name.strip()
+                    and re.search(rf"(?<!\w){re.escape(name.strip())}(?!\w)", evidence, re.I)
+                ]
         event = MarketEvent(
             title=valid.title,
             summary=valid.summary,

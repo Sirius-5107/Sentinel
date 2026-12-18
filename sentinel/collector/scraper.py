@@ -187,7 +187,8 @@ class StaticHTMLCollector:
     def _extract_content(self, document: HTMLParser, *, article_only: bool = False) -> str | None:
         # Candidate containers in order of preference
         selectors = (
-            "article",
+            "[itemprop='articleBody']",
+            ".articleBody",
             "div.article-body",
             "section.article-body",
             "div.entry-content",
@@ -195,6 +196,7 @@ class StaticHTMLCollector:
             "div.story-content",
             ".article-content",
             "#article",
+            "article",
         )
         if not article_only:
             selectors += (".content",)

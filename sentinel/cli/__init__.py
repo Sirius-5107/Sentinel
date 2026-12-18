@@ -13,6 +13,7 @@ import typer
 
 from sentinel.cli.knowledge import app as knowledge_app
 from sentinel.cli.publish import app as publish_app
+from sentinel.cli.quant import app as quant_app
 from sentinel.cli.research import app as research_app
 from sentinel.services.brief import build_configured_brief
 from sentinel_core.exceptions.base import SentinelError
@@ -21,6 +22,7 @@ app = typer.Typer(no_args_is_help=True)
 app.add_typer(knowledge_app, name="knowledge")
 app.add_typer(research_app, name="research")
 app.add_typer(publish_app, name="publish")
+app.add_typer(quant_app, name="quant")
 
 
 @app.callback()

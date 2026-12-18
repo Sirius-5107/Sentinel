@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import date
 import os
 from pathlib import Path
+import sqlite3
 from uuid import UUID
 
 import feedparser
@@ -22,6 +23,8 @@ from sentinel.intelligence.ollama_provider import OLLAMA_BRIEF_GROUP_LIMIT, Olla
 from sentinel.intelligence.openai_provider import OpenAIProvider
 from sentinel.intelligence.synthesiser import EventSynthesiser
 from sentinel.processing.processor import ArticleProcessor
+from sentinel.research import cross_asset as cross
+from sentinel.research import cross_asset_data as cross_data
 from sentinel.services.brief_rendering import render_brief
 from sentinel_core.enums import ArticleStatus, SourceType
 from sentinel_core.exceptions.base import IntelligenceError
@@ -204,6 +207,25 @@ async def process_day(articles: Sequence[Article]) -> list[Article]:
     return processed
 
 
+def _market_reactions(coverage_date: date) -> list[tuple[str, cross.Family, cross.Reaction]]:
+    try:
+        snapshot_id, snapshot = cross_data.load()
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        logger.warning("Cross-asset evidence could not be loaded ({})", type(exc).__name__)
+        return []
+    if cross.Series.US2Y not in snapshot.series:
+        return []
+    return [
+        (snapshot_id, family, row)
+        for family in (cross.Family.FOMC, cross.Family.CPI)
+        for row in cross.calculate(
+            snapshot_id, snapshot, cross.View.RATES, family, year=coverage_date.year
+        ).rows
+        if row.event.released_at.date() == coverage_date
+        and any(move.change is not None and move.endpoint == coverage_date for move in row.measures)
+    ]
+
+
 async def build_brief(
     sources: Sequence[Source],
     coverage_date: date,
@@ -262,4 +284,5 @@ async def build_brief(
         ],
         working_feeds=sum(not item.failed for item in coverage),
         model_failed=model_failed,
+        market_reactions=_market_reactions(coverage_date),
     )

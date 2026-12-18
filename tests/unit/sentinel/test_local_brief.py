@@ -9,11 +9,25 @@ import httpx
 from pydantic import HttpUrl
 import pytest
 
+from sentinel.collector.scraper import StaticHTMLCollector
 from sentinel.config.loaders import load_sources
 from sentinel.intelligence.ollama_provider import OllamaProvider
 from sentinel.intelligence.openai_provider import OpenAIProvider
 from sentinel.services.brief import build_brief
 from sentinel_core.exceptions.base import IntelligenceError
+
+
+def test_article_extraction_prefers_body_over_related_content() -> None:
+    html = """
+    <article>
+      <div class="articleBody">The central bank announced a policy decision.
+        Its statement outlined the latest inflation outlook.</div>
+      <p>Top trending stocks: Unrelated Corp, Another Corp</p>
+    </article>
+    """
+    text = StaticHTMLCollector().extract_article_text(html)
+    assert text and "central bank announced" in text
+    assert "Unrelated Corp" not in text
 
 
 @pytest.mark.asyncio
@@ -120,6 +134,13 @@ async def test_evidence_only_brief_renders_sections_once_and_marks_sparse_dates(
     source = load_sources("configs/brief-demo.yaml")[0].model_copy(
         update={"url": HttpUrl("https://example.com/rss")}
     )
+    overlapping_feed = source.model_copy(
+        update={
+            "id": uuid4(),
+            "name": "Overlapping feed",
+            "url": HttpUrl("https://example.com/overlap"),
+        }
+    )
     headlines = [
         "Federal Reserve announces policy rate decision",
         "NASDAQ equity earnings rise at Example Company",
@@ -137,7 +158,7 @@ async def test_evidence_only_brief_renders_sections_once_and_marks_sparse_dates(
 
     def respond(request: httpx.Request) -> httpx.Response:
         assert request.url.host == "example.com", "Article redirects must stay unfollowed"
-        if request.url.path != "/rss":
+        if request.url.path not in {"/rss", "/overlap"}:
             return httpx.Response(302, headers={"Location": "https://elsewhere.example/story"})
         return httpx.Response(200, text=f'<rss version="2.0"><channel>{items}</channel></rss>')
 
@@ -145,7 +166,9 @@ async def test_evidence_only_brief_renders_sections_once_and_marks_sparse_dates(
         transport=httpx.MockTransport(respond), follow_redirects=True
     ) as client:
         provider = OpenAIProvider(client, api_key="unused-fixture", model="fixture")
-        brief = await build_brief([source], date(2026, 11, 18), client, provider=provider)
+        brief = await build_brief(
+            [source, overlapping_feed], date(2026, 11, 18), client, provider=provider
+        )
         sparse = await build_brief([source], date(2026, 11, 1), client)
 
     assert re.findall(r"^## (.*)$", brief, re.MULTILINE) == [
@@ -163,6 +186,8 @@ async def test_evidence_only_brief_renders_sections_once_and_marks_sparse_dates(
     assert len(re.findall(r"^### ", brief, re.MULTILINE)) == len(headlines)
     for headline in headlines:
         assert brief.count(f"### {headline}\n") == 1
+    source_links = re.findall(r"^- \[[^\n]+?\]\(https://example\.com/story/(\d+)\)", brief, re.M)
+    assert sorted(map(int, source_links)) == list(range(len(headlines)))
     assert "Private-credit stress.** Private credit lender reports loan defaults" in brief
     assert "No outliers could be established" in brief
     assert brief.count(" · headline") == len(headlines)

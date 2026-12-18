@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cross-Asset Research | Sentinel</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./dashboard.css">
+  <link rel="stylesheet" href="./quant.css">
+  <script defer src="./plotly.js"></script>
+  <script defer src="./research.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="shell masthead-inner">
+      <a class="brand" href="../dashboard"><span class="brand-mark" aria-hidden="true"></span> Sentinel</a>
+      <nav aria-label="Primary">
+        <a href="../dashboard">Daily Brief</a><a href="./markets">Markets</a><a href="./research" aria-current="page">Quant</a>
+      </nav>
+    </div>
+  </header>
+  <main class="shell quant research-desk">
+    <header class="page-header quant-heading">
+      <div><h1>Cross-Asset Research</h1><p>Compare reactions to a release using each market’s own observations.</p></div>
+      <div class="research-actions"><a class="secondary-button" href="./quant">ETF study</a><a class="secondary-button" id="study-download" hidden>Download CSV</a></div>
+    </header>
+    <form id="study-filters" class="quant-controls">
+      <label>Market view<select name="view"><option value="rates">US rates</option><option value="india">India spillover</option><option value="ai">AI infrastructure</option><option value="credit">Credit stress</option></select></label>
+      <label>Event family<select name="family"><option value="fomc">FOMC decisions</option><option value="cpi">US CPI</option><option value="rbi">RBI decisions</option><option value="earnings">NVIDIA results</option><option value="filings">BDC disclosures</option></select></label>
+      <label>Release year<select name="year"><option value="">All years</option><option>2021</option><option>2022</option><option>2023</option><option>2024</option><option>2025</option></select></label>
+      <label>Post-release window<select name="observations"><option value="1">First observation</option><option value="5">Fifth observation</option></select></label>
+    </form>
+    <p id="study-status" class="quant-status" role="status">Loading market observations…</p>
+    <p id="study-error" class="error" role="alert" hidden></p>
+    <noscript><p class="error">Enable JavaScript to use the research dashboard.</p></noscript>
+    <div id="study-results" hidden>
+      <div class="research-cards" id="study-cards" aria-label="Series coverage"></div>
+      <button id="study-open-evidence" class="research-mobile-button" type="button">Open release evidence</button>
+      <div class="research-layout">
+        <div>
+          <section class="panel research-chart-panel" id="study-chart-panel" hidden>
+            <div class="panel-heading"><h2 id="study-chart-title">Moves by release</h2><label>Chart series<select id="study-series"></select></label></div>
+            <div class="chart" id="study-chart" aria-hidden="true"></div>
+          </section>
+          <section class="panel research-cohorts" id="study-cohorts" hidden><h2>Brent direction comparison</h2><p>Both cohorts use dated Brent observations. Flat and missing Brent moves are excluded.</p><ul id="study-cohort-list"></ul></section>
+        </div>
+        <div id="study-evidence-slot"><section class="panel research-evidence" id="study-evidence" aria-labelledby="study-evidence-title">
+          <label>Release<select id="study-event"></select></label>
+          <h2 id="study-evidence-title">Release evidence</h2>
+          <p id="study-release-time"></p><p id="study-release-detail" hidden></p>
+          <a id="study-release-source" target="_blank" rel="noopener noreferrer">Read the original release</a>
+          <div id="study-measures"></div>
+        </section></div>
+      </div>
+      <details class="quant-method"><summary>Data and methodology</summary>
+        <p>Each measure uses its own observation dates and local time. For dated series with uncertain intraday timing, the window skips the release date. BDC fundamentals compare consecutive disclosures dated by publication.</p>
+        <p id="study-snapshot"></p>
+      </details>
+    </div>
+    <dialog id="study-sheet" class="research-sheet" aria-label="Release evidence">
+      <form method="dialog"><button type="submit">Close evidence</button></form>
+    </dialog>
+  </main>
+</body>
+</html>

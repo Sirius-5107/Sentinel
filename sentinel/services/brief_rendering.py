@@ -5,14 +5,27 @@ from datetime import date
 from html import unescape
 import re
 from textwrap import shorten
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 from uuid import UUID
 
+from sentinel.intelligence.prompts.event_synthesis import prompt_evidence
 from sentinel.intelligence.synthesiser import EventAnalysis
+from sentinel.research.cross_asset import Family, Reaction
 from sentinel_core.enums import AssetClass, EventSeverity, MarketRegion, Sector
 from sentinel_core.models import Article, MarketEvent
 
 _SECTIONS = ("Macro", "US Equities", "India", "AI", "Private Credit", "Private Equity", "M&A")
+_NON_COMPANIES = {
+    "european central bank",
+    "ecb",
+    "federal reserve",
+    "fed",
+    "bank of england",
+    "bank of japan",
+    "reserve bank of india",
+    "rbi",
+    "us futures",
+}
 _TOPICS = (
     ("M&A", r"\b(?:m\s*&\s*a|mergers?|acquires?|acquisitions?|takeovers?|buyouts?)\b"),
     (
@@ -116,6 +129,7 @@ def render_brief(
     outside_retention: Sequence[str],
     working_feeds: int,
     model_failed: bool,
+    market_reactions: Sequence[tuple[str, Family, Reaction]] = (),
 ) -> str:
     """Render the same Markdown for local review and scheduled delivery."""
     evidence = {event.id: [articles[item] for item in provenance[event.id]] for event in events}
@@ -152,7 +166,12 @@ def render_brief(
             ["**Evidence-only brief.** Model analysis was unavailable or failed validation.", ""]
         )
     elif not any(event.id in analysis for event, _ in included):
-        lines.extend(["**Evidence-only brief.** Market implications have not been assessed.", ""])
+        status = (
+            "Measured market moves are included below."
+            if market_reactions
+            else "Market implications have not been assessed."
+        )
+        lines.extend([f"**Evidence-only brief.** {status}", ""])
     else:
         lines.extend(["**Model-assisted brief.** Interpretations are labeled below.", ""])
     lines.extend(
@@ -190,6 +209,36 @@ def render_brief(
         lines.append("No eligible stories were identified in the available coverage.")
     lines.append("")
 
+    if market_reactions:
+        lines.extend(["## Observed market reaction", ""])
+        lines.extend(
+            [
+                "Treasury changes from the prior observation to the release-day observation. "
+                "Figures come from the local historical data snapshot.",
+                "",
+            ]
+        )
+        for snapshot_id, family, row in market_reactions:
+            changes = ", ".join(
+                f"{move.title} {move.change:+.1f} bp"
+                for move in row.measures
+                if move.change is not None and move.endpoint == coverage_date
+            )
+            source = quote(row.event.source_url, safe=":/?&=%#@!$'*+,;[]")
+            query = urlencode(
+                {
+                    "view": "rates",
+                    "family": family,
+                    "event": row.event.released_at.isoformat(),
+                    "snapshot_id": snapshot_id,
+                }
+            )
+            lines.append(
+                f"- **{_markdown(row.event.title)}.** {changes}. "
+                f"[Original release]({source}) · [Open study](./dashboard/research?{query})"
+            )
+        lines.append("")
+
     for name, stories in sections.items():
         lines.extend([f"## {name}", ""])
         if not stories:
@@ -215,12 +264,13 @@ def render_brief(
                     )
                 if editorial.uncertainty:
                     lines.extend([f"**Uncertainty.** {_markdown(editorial.uncertainty)}", ""])
-                cited_text = _evidence_text(sources)
+                cited_text = " ".join(prompt_evidence(article) for article in sources)
                 companies = list(
                     dict.fromkeys(
                         name.strip()
                         for name in editorial.affected_companies
                         if name.strip()
+                        and name.strip().casefold() not in _NON_COMPANIES
                         and re.search(rf"(?<!\w){re.escape(name.strip())}(?!\w)", cited_text, re.I)
                     )
                 )

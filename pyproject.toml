@@ -29,6 +29,7 @@ dependencies = [
     "mkdocs>=1.6",
     "mkdocs-material>=9.5",
     "tzdata>=2024.1",
+    "exchange-calendars==4.13.1",
 ]
 
 [project.optional-dependencies]

@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime
 import hmac
 import os
 from pathlib import Path
+import sqlite3
 from time import perf_counter
 from typing import Annotated, cast
 from uuid import UUID
@@ -37,6 +38,10 @@ from sentinel.api import reads
 from sentinel.api.dashboard_jobs import BriefJob, BriefJobs, with_publication
 from sentinel.knowledge.search import KnowledgeSearch
 from sentinel.operations import record
+from sentinel.research import cross_asset as cross
+from sentinel.research import cross_asset_data as cross_data
+from sentinel.research.fomc import prices
+from sentinel.research.fomc.study import Dataset, Horizon, Study, Ticker, as_csv, calculate
 
 _DASHBOARD = Path(__file__).with_name("dashboard")
 _header = APIKeyHeader(name="X-API-Key", auto_error=False)
@@ -45,6 +50,8 @@ KeyHeader = Annotated[str | None, Depends(_header)]
 DocsCredentials = Annotated[HTTPBasicCredentials | None, Depends(_basic)]
 Limit = Annotated[int, Query(ge=1, le=100)]
 Offset = Annotated[int, Query(ge=0, le=2_147_483_647)]
+StudyYear = Annotated[int | None, Query(ge=2021, le=2025)]
+SnapshotId = Annotated[str | None, Query(min_length=1, max_length=80)]
 SearchTerm = Annotated[
     str,
     Query(),
@@ -93,7 +100,9 @@ def _require_key(request: Request, response: Response, key: KeyHeader) -> None:
     response.headers["Cache-Control"] = "no-store"
 
 
-def _browser_key(request: Request, key: KeyHeader, credentials: DocsCredentials) -> None:
+def _browser_key(
+    request: Request, response: Response, key: KeyHeader, credentials: DocsCredentials
+) -> None:
     if key is None and credentials is not None:
         key = credentials.password
     _authorize(
@@ -101,6 +110,7 @@ def _browser_key(request: Request, key: KeyHeader, credentials: DocsCredentials)
         key,
         challenge='Basic realm="Sentinel"',
     )
+    response.headers["Cache-Control"] = "no-store"
 
 
 def _sessions(request: Request) -> Callable[[], Session]:
@@ -120,6 +130,84 @@ def _found[T](item: T | None, resource: str) -> T:
 
 Database = Annotated[Session, Depends(_session)]
 _router = APIRouter(prefix="/api/v1", dependencies=[Depends(_require_key)])
+
+
+@_router.get("/quant/cross-asset", tags=["Quantitative Research"])
+def cross_asset_study(
+    view: cross.View = cross.View.RATES,
+    family: cross.Family = cross.Family.FOMC,
+    year: StudyYear = None,
+    observations: int = 1,
+    snapshot_id: SnapshotId = None,
+) -> cross.Report:
+    """Compare observed changes on native calendars around a sourced release."""
+    if observations not in {1, 5}:
+        raise HTTPException(422, "Choose 1 or 5 observations.")
+    try:
+        key, snapshot = cross_data.load(snapshot_id)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        raise HTTPException(503, "Cross-asset storage is unavailable.") from exc
+    return cross.calculate(key, snapshot, view, family, observations, year)
+
+
+@_router.get("/quant/cross-asset.csv", tags=["Quantitative Research"], response_class=Response)
+def cross_asset_csv(
+    view: cross.View = cross.View.RATES,
+    family: cross.Family = cross.Family.FOMC,
+    year: StudyYear = None,
+    observations: int = 1,
+    snapshot_id: SnapshotId = None,
+) -> Response:
+    """Download the displayed cross-asset research with its source dates and exclusions."""
+    report = cross_asset_study(view, family, year, observations, snapshot_id)
+    return Response(
+        cross.export(report),
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": f'attachment; filename="{family}-{view}.csv"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@_router.get("/quant/fomc", tags=["Quantitative Research"])
+def fomc_study(
+    ticker: Ticker = Ticker.SPY,
+    horizon: Horizon = Horizon.FULL_1,
+    year: StudyYear = None,
+    dataset: Dataset = Dataset.HISTORICAL,
+    snapshot_id: SnapshotId = None,
+) -> Study:
+    """Retrieve FOMC event returns with timestamps, inputs, and exclusions."""
+    try:
+        snapshot = prices.load(prices.snapshot_path(), dataset, snapshot_id)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (OSError, sqlite3.Error) as exc:
+        raise HTTPException(503, "Quantitative research storage is unavailable.") from exc
+    return calculate(ticker, horizon, year, dataset, snapshot)
+
+
+@_router.get("/quant/fomc.csv", tags=["Quantitative Research"], response_class=Response)
+def fomc_csv(
+    ticker: Ticker = Ticker.SPY,
+    horizon: Horizon = Horizon.FULL_1,
+    year: StudyYear = None,
+    dataset: Dataset = Dataset.HISTORICAL,
+    snapshot_id: SnapshotId = None,
+) -> Response:
+    """Download the filtered FOMC study, including excluded observations."""
+    report = fomc_study(ticker, horizon, year, dataset, snapshot_id)
+    return Response(
+        as_csv(report),
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": f'attachment; filename="fomc-{dataset}-{ticker}-{horizon}.csv"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @_router.get("/articles", tags=["Articles"])
@@ -292,6 +380,56 @@ def create_app(
     )
     def dashboard_markets() -> FileResponse:
         return FileResponse(_DASHBOARD / "index.html", headers={"Cache-Control": "no-store"})
+
+    @application.get(
+        "/dashboard/quant", include_in_schema=False, dependencies=[Depends(_browser_key)]
+    )
+    def dashboard_quant() -> FileResponse:
+        return FileResponse(_DASHBOARD / "quant.html", headers={"Cache-Control": "no-store"})
+
+    application.add_api_route(
+        "/dashboard/quant/study",
+        fomc_study,
+        include_in_schema=False,
+        dependencies=[Depends(_browser_key)],
+    )
+    application.add_api_route(
+        "/dashboard/quant/study.csv",
+        fomc_csv,
+        include_in_schema=False,
+        dependencies=[Depends(_browser_key)],
+    )
+
+    @application.get("/dashboard/quant.js", include_in_schema=False)
+    def dashboard_quant_script() -> FileResponse:
+        return FileResponse(_DASHBOARD / "quant.js")
+
+    @application.get("/dashboard/quant.css", include_in_schema=False)
+    def dashboard_quant_styles() -> FileResponse:
+        return FileResponse(_DASHBOARD / "quant.css")
+
+    @application.get(
+        "/dashboard/research", include_in_schema=False, dependencies=[Depends(_browser_key)]
+    )
+    def dashboard_research() -> FileResponse:
+        return FileResponse(_DASHBOARD / "research.html", headers={"Cache-Control": "no-store"})
+
+    @application.get("/dashboard/research.js", include_in_schema=False)
+    def dashboard_research_script() -> FileResponse:
+        return FileResponse(_DASHBOARD / "research.js")
+
+    application.add_api_route(
+        "/dashboard/research/study",
+        cross_asset_study,
+        include_in_schema=False,
+        dependencies=[Depends(_browser_key)],
+    )
+    application.add_api_route(
+        "/dashboard/research/study.csv",
+        cross_asset_csv,
+        include_in_schema=False,
+        dependencies=[Depends(_browser_key)],
+    )
 
     @application.get("/dashboard/brief.js", include_in_schema=False)
     def dashboard_brief_script() -> FileResponse:

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FOMC Event Study | Sentinel</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./dashboard.css">
+  <link rel="stylesheet" href="./quant.css">
+  <script defer src="./plotly.js"></script>
+  <script defer src="./quant.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="shell masthead-inner">
+      <a class="brand" href="../dashboard"><span class="brand-mark" aria-hidden="true"></span> Sentinel</a>
+      <nav aria-label="Primary">
+        <a href="../dashboard">Daily Brief</a>
+        <a href="./markets">Markets</a>
+        <a href="./quant" aria-current="page">Quant</a>
+      </nav>
+    </div>
+  </header>
+  <main class="shell quant">
+    <header class="page-header quant-heading">
+      <div>
+        <h1>FOMC Event Study</h1>
+        <p>US ETF returns around scheduled Fed decisions, 2021–2025.</p>
+      </div>
+      <div class="research-actions"><a class="secondary-button" href="./research">Cross-asset research</a><a class="secondary-button" id="quant-download" hidden>Download CSV</a></div>
+    </header>
+    <form class="quant-controls" id="quant-filters">
+      <label>ETF<select name="ticker"><option value="SPY">SPY · S&amp;P 500</option><option value="QQQ">QQQ · Nasdaq-100</option><option value="SHY">SHY · Short Treasuries</option><option value="TLT">TLT · Long Treasuries</option></select></label>
+      <label>Return window<select name="horizon"><option value="full-1">First full session</option><option value="full-5">First five full sessions</option><option value="release">Release-session move</option></select></label>
+      <label>Meeting year<select name="year"><option value="">2021–2025</option><option>2021</option><option>2022</option><option>2023</option><option>2024</option><option>2025</option></select></label>
+      <label>Prices<select name="dataset"><option value="historical">Historical</option><option value="demo">Synthetic demo</option></select></label>
+    </form>
+    <p id="window-description" class="window-description"></p>
+    <p id="quant-status" class="quant-status" role="status">Loading the study…</p>
+    <p id="quant-error" class="error" role="alert" hidden></p>
+    <noscript><p class="error">Enable JavaScript to use the study.</p></noscript>
+    <div id="quant-results" hidden>
+      <dl class="metrics quant-metrics">
+        <div><dt>Median return</dt><dd id="quant-median">—</dd></div>
+        <div><dt>Middle 50% of returns</dt><dd id="quant-iqr">—</dd></div>
+        <div><dt>Meetings included</dt><dd id="quant-count">—</dd></div>
+      </dl>
+      <section class="panel quant-plot" id="quant-plot" hidden>
+        <h2>Returns by meeting</h2>
+        <div id="quant-chart" class="chart" aria-hidden="true"></div>
+      </section>
+      <div class="quant-results-grid">
+        <section class="panel quant-observations" aria-labelledby="quant-observations-title">
+          <h2 id="quant-observations-title">Meeting observations</h2>
+          <table>
+            <thead><tr><th scope="col">Fed release</th><th scope="col">Return</th><th scope="col" id="spy-header" hidden>vs SPY</th></tr></thead>
+            <tbody id="quant-rows"></tbody>
+          </table>
+        </section>
+        <aside class="panel quant-evidence" aria-labelledby="quant-evidence-title">
+          <h2 id="quant-evidence-title">Meeting evidence</h2>
+          <p id="quant-release"></p>
+          <dl id="quant-inputs"></dl>
+          <p id="quant-exclusion"></p>
+          <a id="quant-statement" target="_blank" rel="noopener noreferrer">Federal Reserve statement</a>
+        </aside>
+      </div>
+      <details class="quant-method">
+        <summary>Data and methodology</summary>
+        <p id="quant-source"></p><p id="quant-version"></p>
+        <p>Returns use daily closes. QQQ’s comparison subtracts the SPY return over the same sessions in percentage points. Missing endpoint closes exclude a meeting from the return statistics. The study describes observed moves around releases. Other market developments can affect those returns.</p>
+      </details>
+    </div>
+  </main>
+</body>
+</html>

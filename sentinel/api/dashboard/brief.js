@@ -18,7 +18,7 @@ function unescapeText(value) {
 }
 
 function addInline(node, value) {
-  const tokens = /(?<!\\)\[((?:\\.|[^\[\]\\])+)\]\((https?:\/\/[^\s)]+)\)|(?<!\\)\*\*((?:\\.|[^*\\])+)\*\*/g;
+  const tokens = /(?<!\\)\[((?:\\.|[^\[\]\\])+)\]\(((?:https?:\/\/|\.\/dashboard\/research\?)[^\s)]+)\)|(?<!\\)\*\*((?:\\.|[^*\\])+)\*\*/g;
   let end = 0;
   for (const match of value.matchAll(tokens)) {
     node.append(unescapeText(value.slice(end, match.index)));
